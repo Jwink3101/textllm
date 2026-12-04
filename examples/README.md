@@ -26,7 +26,7 @@ From the repository root, select a template by path:
 textllm --template examples/templates/web_openrouter.md
 ```
 
-Alternatively, set `TEXTLLM_TEMPLATE_DIR` to the `examples/templates` directory using an absolute path appropriate to your checkout. You can then use `textllm --template @web_openrouter` or `textllm --list-templates`. Templates apply only when creating a new conversation.
+Alternatively, set `TEXTLLM_TEMPLATE_DIR` to the `examples/templates` directory using an absolute path appropriate to your checkout. You can then use `textllm --template @web_openrouter` or `textllm --list-templates`. To keep personal templates alongside these examples, put the personal directory first in a `TEXTLLM_TEMPLATE_DIR` path list or JSON array; the first matching name wins. See [template directories](../docs/template_defaults.md#template-directories) for syntax. Templates apply only when creating a new conversation.
 
 Set the selected provider's API key: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENROUTER_API_KEY`. OpenRouter templates use the OpenRouter key even when the routed model is Anthropic. Search and fetch can add provider charges.
 
@@ -40,11 +40,11 @@ The reasoning templates enable reasoning without web tools or cache-specific set
 
 OpenAI Responses uses `reasoning.effort` and requests a summary with `reasoning.summary`. Anthropic Messages uses `thinking` and `output_config.effort`; the OpenRouter Messages example preserves that native schema. OpenRouter Responses uses the Responses `reasoning` object, with returned reasoning dependent on the routed model and provider. These separate examples make the API differences explicit.
 
-Returned reasoning text is written to the conversation file as it arrives in `block` mode; only answer text streams to stdout. Returned reasoning and native continuation data are also retained in the sidecar, including when display is omitted. Displayed reasoning remains local-only; native reasoning is replayed from its own explicit sidecar directive grouped with the exchange directive under `Tools`. No readable reasoning text can mean the provider returned no summary, even when usage reports reasoning tokens. See [reasoning and tools](../docs/reasoning_and_tools.md) for model-specific controls and limitations.
+Returned reasoning text is written as it arrives in `block` mode; only answer text streams to stdout. Displayed reasoning stays local-only. Native reasoning remains in memory during the active tool loop. See [reasoning and tools](../docs/reasoning_and_tools.md).
 
 ## MCP Examples
 
-These examples use the MCP SDK v2 support in textllm. All tools exposed by each configured server become available to the model. The model API key is separate from MCP authentication. Calls, results, and returned reasoning are stored in an adjacent `.md.db` sidecar; keep it with the Markdown when copying or moving a conversation. Automatic-title calls do not connect to MCP servers or use tools.
+These examples use MCP SDK v2. All discovered tools become available to the model. The model API key is separate from MCP authentication. Tool context lasts only for the active invocation; automatic-title calls never connect MCP servers or use tools.
 
 ### HTTP Server
 
@@ -65,7 +65,7 @@ export MCP_BEARER_TOKEN="your-token"
 textllm --template examples/templates/mcp_bearer_openai.md --prompt "Describe the information available through the connected tools."
 ```
 
-The URL example is a placeholder; replace it with a Streamable HTTP endpoint that accepts a static bearer token. OAuth-only servers are not supported. `url = "${MCP_URL}"` and `bearer_token = "${MCP_BEARER_TOKEN}"` are expanded once at execution. A literal `bearer_token` value is also supported. You can create the conversation first with `textllm --template @mcp_bearer_openai chat.md` before setting either variable; they are required when executing it. This example omits readable reasoning from Markdown while retaining tool-associated reasoning in the sidecar, and demonstrates optional tool limits.
+The URL example is a placeholder; replace it with a Streamable HTTP endpoint that accepts a static bearer token. OAuth-only servers are not supported. `url = "${MCP_URL}"` and `bearer_token = "${MCP_BEARER_TOKEN}"` are expanded once at execution. A literal `bearer_token` value is also supported. You can create the conversation first with `textllm --template @mcp_bearer_openai chat.md` before setting either variable; they are required when executing it. This example omits readable reasoning from Markdown while keeping native reasoning in memory during tool execution, and demonstrates optional tool limits.
 
 ### Local Stdio Server
 
@@ -81,7 +81,7 @@ Each array element is one argument, so a path containing spaces stays in a singl
 
 Set `OPENAI_API_KEY` and replace the placeholder URL in `mcp_research_openai.md` with your Streamable HTTP MCP endpoint to combine its tools with OpenAI-hosted web search. This example displays returned reasoning and reports aggregate token usage to stderr. Hosted web search can add provider charges. Local `[textllm.tools]` limits bound MCP execution; provider-specific hosted-tool limits remain separate settings under `[llm]`.
 
-All five templates also work with named selection, such as `--template @mcp_bearer_openai`, after setting `TEXTLLM_TEMPLATE_DIR` as described above. For connection settings, environment expansion, outputs, sidecars, and recovery, see [MCP tools and sidecars](../docs/mcp.md).
+All five templates also work with named selection, such as `--template @mcp_bearer_openai`, after setting `TEXTLLM_TEMPLATE_DIR` as described above. For connection settings, environment expansion, outputs, limits, and interruption behavior, see [MCP tools](../docs/mcp.md).
 
 The default stderr logs show when each MCP call starts and finishes, identifying the server/tool and call ID with elapsed time on completion. Tool errors and uncertain outcomes are reported separately. Use `-q` to suppress successful-call progress.
 

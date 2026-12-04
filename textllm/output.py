@@ -3,7 +3,6 @@
 import logging
 from contextvars import ContextVar
 
-
 _active_output = ContextVar("textllm_stream_output", default=None)
 
 

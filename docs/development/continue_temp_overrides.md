@@ -59,8 +59,6 @@ cp "/tmp/textllm-<user>/conversations/20261119T190132.123456Z.md" "Gravity notes
 textllm "Gravity notes.md" --prompt "How does relativity change this?"
 ```
 
-If the conversation has a tool-history sidecar, copy it to `Gravity notes.md.db` too, or use `textllm.copy_conversation(source, destination)` to copy the pair. Reasoning alone does not require a sidecar.
-
 The temporary path above is illustrative; use the logged path for your system. Copying preserves the temporary original for `--temp --continue`. Opening the permanent copy makes it the last regular conversation. Copy any referenced local assets separately if needed; relative links remain relative to the conversation file's location.
 
 ## Repeatable TOML Overrides

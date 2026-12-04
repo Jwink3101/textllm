@@ -10,7 +10,6 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from .output import ConsoleHandler
 from . import config
 from ._version import __version__
 from .config import (
@@ -25,6 +24,7 @@ from .config import (
 from .conversation import Conversation, NoUserMessageError
 from .files import file_edit, uniqueify_filepath
 from .markdown import _set_role_marker_header_level
+from .output import ConsoleHandler
 from .state import (
     _conversation_kind,
     _last_conversation,
@@ -32,6 +32,7 @@ from .state import (
     _state_root,
     _temp_directory,
 )
+from .tools import diagnostics as mcp_diagnostics
 
 
 def cli(argv=None):
@@ -216,7 +217,11 @@ def cli(argv=None):
         "-q", "--quiet", action="count", default=0, help="Decrease Verbosity"
     )
     verb.add_argument(
-        "-v", "--verbose", action="count", default=0, help="Increase Verbosity"
+        "-v",
+        "--verbose",
+        action="count",
+        default=0,
+        help="Increase verbosity; repeat for MCP error details and server stderr",
     )
 
     args = parser.parse_args(argv)
@@ -263,6 +268,9 @@ def cli(argv=None):
 
     log.handlers.clear()
     log.addHandler(console_handler)
+    mcp_diagnostics.setLevel(
+        logging.DEBUG if args.verbose - args.quiet >= 2 else logging.CRITICAL + 1
+    )
     if _test_mode_enabled() and not args.list_templates:
         logfile = f"{args.filepath}.log" if args.filepath else "log"
         try:
@@ -362,9 +370,6 @@ def cli(argv=None):
                 local = resolved.get("textllm", {})
                 mcp_config(local.get("mcp", []), expand=False)
                 tool_limits(local.get("tools", {}))
-            if os.path.lexists(str(filepath) + ".db"):
-                if not new_temp:
-                    raise FileExistsError("New conversation has an existing sidecar")
             if template_header_level is None and "{header}" in template_text:
                 template_settings = Conversation.read_settings(rendered_template).get(
                     "textllm", {}
@@ -387,10 +392,6 @@ def cli(argv=None):
             Path(filepath).parent.mkdir(parents=True, exist_ok=True)
             while True:
                 try:
-                    if os.path.lexists(str(filepath) + ".db"):
-                        raise FileExistsError(
-                            "Temporary conversation sidecar collision"
-                        )
                     with open(filepath, "xt") as fp:
                         fp.write(rendered_template)
                     break

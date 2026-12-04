@@ -19,11 +19,11 @@ from .config import CONFIG, DEFAULT_FILEPATH, log
 from .conversation import Conversation, NoHumanMessageError, NoUserMessageError
 from .files import (
     clean_filepath,
+    copy_conversation,
     file_edit,
+    move_conversation,
     title2filename,
     uniqueify_filepath,
-    copy_conversation,
-    move_conversation,
 )
 from .markdown import (
     grouper,

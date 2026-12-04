@@ -3,15 +3,21 @@
 import copy
 import hashlib
 import json
+import logging
 import math
 import os
 import re
 import shlex
+import sys
 from contextlib import AsyncExitStack, asynccontextmanager
 from time import monotonic
 from urllib.parse import urlsplit
 
 from .config import _resolve_settings, log
+
+# Raw SDK diagnostics and server stderr are opt-in, independently of DEBUG.
+diagnostics = logging.getLogger("textllm.mcp.diagnostics")
+diagnostics.setLevel(logging.CRITICAL + 1)
 
 
 @asynccontextmanager
@@ -25,12 +31,14 @@ async def _log_operation(server, operation):
         log.debug("MCP %s failed: %r (%.2fs)", operation, server, monotonic() - started)
         raise
     else:
-        log.debug("MCP %s completed: %r (%.2fs)", operation, server, monotonic() - started)
+        log.debug(
+            "MCP %s completed: %r (%.2fs)", operation, server, monotonic() - started
+        )
 
 
 LIMIT_DEFAULTS = {
-    "max_rounds": 10,
-    "max_calls": 50,
+    "max_rounds": 20,
+    "max_calls": 100,
     "timeout": 60,
     "max_result_chars": 100_000,
     "max_context_chars": 1_000_000,
@@ -180,9 +188,13 @@ class MCPExecutor:
         from mcp.client.streamable_http import streamable_http_client
 
         async with AsyncExitStack() as stack:
-            # Server stderr can contain credentials or protocol diagnostics. It
-            # is not model output and is deliberately not copied into history.
-            errlog = stack.enter_context(open(os.devnull, "w"))
+            # Forward live server stderr only with explicit diagnostic verbosity.
+            # It is never model output or conversation history.
+            errlog = (
+                sys.stderr
+                if diagnostics.isEnabledFor(logging.DEBUG)
+                else stack.enter_context(open(os.devnull, "w"))
+            )
             for server in self.servers:
                 if "command" in server:
                     command, *args = server["command"]
@@ -279,6 +291,7 @@ class MCPExecutor:
         try:
             return self._connection_context.__enter__()
         except BaseException as error:
+            diagnostics.debug("MCP connection or discovery error", exc_info=True)
             self._portal_context.__exit__(None, None, None)
             if not isinstance(error, Exception):
                 raise
@@ -365,6 +378,7 @@ class MCPExecutor:
                 mode="json", by_alias=True, exclude_none=True
             )
         except Exception:
+            diagnostics.debug("MCP tool transport error", exc_info=True)
             # A transport failure does not prove that an external action failed.
             raise RuntimeError(
                 "MCP call interrupted or transport failed; outcome unknown, do not automatically retry"
@@ -400,7 +414,7 @@ def model_result(result, max_chars):
         output = "\n".join(item.get("text", "") for item in content)
     if len(output) > max_chars:
         return (
-            f"MCP result exceeded max_result_chars ({max_chars}); original retained in sidecar",
+            f"MCP result exceeded max_result_chars ({max_chars})",
             True,
         )
     return output, bool(result.get("isError"))

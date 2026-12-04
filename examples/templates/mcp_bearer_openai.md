@@ -8,7 +8,7 @@ reasoning = { effort = "medium", summary = "auto" }
 
 [textllm]
 backend = "responses"
-# Keep returned reasoning in the sidecar without displaying its text.
+# Keep native reasoning in memory without displaying its text.
 reasoning_summary = "omit"
 header_level = 2
 tokens = "stderr"

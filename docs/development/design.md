@@ -1,8 +1,8 @@
 # textllm Design
 
-textllm is a small command-line tool for working with LLM conversations as ordinary Markdown files. Its central design choice is that Markdown is the user interface and controls replay, with an adjacent sidecar only for client tool history. The CLI reads the file, converts it into a model request, streams a response, and appends the result back to the same file.
+textllm is a small command-line tool for working with LLM conversations as ordinary Markdown files. Its central design choice is that Markdown is the user interface and controls replay. The CLI reads the file, converts it into a model request, streams a response, and appends the result back to the same file.
 
-The tool is intentionally narrow. It is not a chat server, workspace manager, notebook, or provider abstraction layer of its own. Ordinary conversations use Markdown alone; client tool exchanges additionally use a per-conversation sidecar. any-llm handles provider integration; textllm handles the text-file workflow around it.
+The tool is intentionally narrow. It is not a chat server, workspace manager, notebook, or provider abstraction layer of its own. Conversations use Markdown alone. any-llm handles provider integration; textllm handles the text-file workflow around it.
 
 ## Goals
 
@@ -18,7 +18,7 @@ The tool is intentionally narrow. It is not a chat server, workspace manager, no
 - Manage multiple conversations in an application database.
 - Provide a graphical chat interface.
 - Normalize every provider feature into a textllm-specific settings schema.
-- Replay provider-native reasoning from turns without tool calls; the current sidecar policy is limited to client tool history.
+- Preserve provider-native tool or reasoning state across user turns.
 - Preserve arbitrary rich assistant output that cannot be represented as readable Markdown.
 - Implement model routing, retries, pricing policy, or account management beyond what any-llm provides.
 
@@ -43,7 +43,7 @@ Creating a new file without edit or prompt input stops after writing the templat
 
 ### Package Layout
 
-The implementation lives in the `textllm/` package. `config.py` handles environment defaults, template discovery/rendering, and recursive settings merging; `markdown.py` handles role markers, settings parsing, message merging, and file directives; `backends.py` adapts model requests and streams into normalized events. `conversation.py` coordinates model calls with conversation-file updates, `files.py` handles filenames and editor operations, `state.py` handles temporary locations and JSON continuation pointers, and `cli.py` handles arguments and command orchestration. `tools.py` implements MCP configuration and execution, `tool_loop.py` orchestrates model/tool rounds, and `history.py` stores and replays sidecar records.
+The implementation lives in the `textllm/` package. `config.py` handles environment defaults, template discovery/rendering, and recursive settings merging; `markdown.py` handles role markers, settings parsing, message merging, and file directives; `backends.py` adapts model requests and streams into normalized events. `conversation.py` coordinates model calls with conversation-file updates, `files.py` handles filenames and editor operations, `state.py` handles temporary locations and JSON continuation pointers, and `cli.py` handles arguments and command orchestration. `tools.py` implements MCP configuration and execution, `tool_loop.py` orchestrates model/tool rounds.
 
 `__init__.py` exposes the public API, including `Conversation`, `loads`, model adapters, and `cli`. `__main__.py` supports `python -m textllm`. The root `textllm.py` launcher puts its resolved directory first on the import path so it runs the adjacent checkout even when another version is installed or the working directory differs. Runtime dependencies are still required. `textllm/_version.py` supplies both the runtime version and setuptools metadata.
 
@@ -53,7 +53,7 @@ The launcher changes the import path only when executed, and refuses to run with
 
 The conversation file is the durable source of truth. It contains optional preamble content, optional TOML settings, and Markdown role blocks. The file format is described separately in [format_spec.md](format_spec.md).
 
-Ordinary conversation history lives in Markdown. MCP tool calls additionally require an adjacent `.db` sidecar for native calls, results, and associated reasoning; Markdown references determine which records participate in replay. Reasoning without tool calls never creates a sidecar. Environment variables and command-line flags affect the current invocation.
+Conversation history lives in Markdown. Tool calls, results, and provider-native reasoning stay in memory for the active model/tool loop. After control returns to the user, later requests use the Markdown user/assistant conversation only. Tool payloads and native reasoning are not saved or sent on later user turns. Reasoning display remains local-only and does not control the in-memory continuation context.
 
 `--continue` uses disposable JSON pointers to select the last regular or temporary file, independently of the working directory. `--temp` creates timestamp-named Markdown files under the system temporary directory and ignores rename flags. The JSON file contains paths only, not conversation content. See [continuation, temporary storage, and overrides](continue_temp_overrides.md) for details.
 
@@ -91,7 +91,7 @@ Supported model roles are `system`, `developer`, `user`, and `assistant`. The fi
 
 When user messages contain standalone Markdown image lines, those lines are converted into multimodal content blocks. Local image paths are resolved relative to the conversation file and encoded as data URLs. HTTP(S) URLs and existing `data:` URLs are passed through. `[@attach optional description](target)` links represent generic file inputs. Their optional description remains text context and their target becomes a provider file block. `@attachment` is a compatibility alias. `[@include optional description](target)` reads a local UTF-8 text file and adds it after a labelled delimiter in the user text. These directives can appear inline in prose or on their own lines; reference-link forms work for both. Because the Markdown history is replayed on each call, prior attachments and included text are sent again with later turns.
 
-Readable assistant output is stored as Markdown text. Tool exchanges preserve additional native continuation data in explicitly referenced sidecar records.
+Readable assistant output is stored as Markdown text. Native tool continuation data stays in memory during the active invocation.
 
 ### Model Boundary
 
@@ -105,9 +105,9 @@ In deterministic test mode, the same boundaries yield fake chunks or events inst
 
 The completion backend passes `reasoning_effort` through to any-llm. The Responses backend passes the native `reasoning` object and hosted-tool declarations through. The Messages backend passes Anthropic-style parameters such as `thinking`, `output_config`, and `tools`; it requires `max_tokens`, as the underlying interface does. Anthropic and OpenRouter handle this request through Messages endpoints, while other any-llm providers may bridge it through Chat Completions. Web search runs at the provider; textllm does not implement a search client. MCP tools execute through a separate local executor and bounded orchestration loop.
 
-Answer deltas are written as assistant text while they arrive. URL citation annotations are collected, deduplicated, and appended as a Markdown `Sources` section after the answer. Provider-returned reasoning content may be omitted from display, printed directly to stderr after a successful response independently of logging verbosity, or streamed into local-only `Reasoning` blocks. In block mode, the file writer switches between `Reasoning` and `Assistant` blocks as the normalized event kind changes, preserving provider event order without sending reasoning to standard output. Messages `thinking_delta` events use this same normalized path. Unreturned hidden reasoning is not accessible or stored. Returned thinking signatures and native reasoning are retained in sidecar history for tool continuation.
+Answer deltas are written as assistant text while they arrive. URL citation annotations are collected, deduplicated, and appended as a Markdown `Sources` section after the answer. Provider-returned reasoning content may be omitted from display, printed directly to stderr after a successful response independently of logging verbosity, or streamed into local-only `Reasoning` blocks. In block mode, the file writer switches between `Reasoning` and `Assistant` blocks as the normalized event kind changes, preserving provider event order without sending reasoning to standard output. Messages `thinking_delta` events use this same normalized path. Unreturned hidden reasoning is not accessible or stored. Returned thinking signatures and native reasoning stay in memory for the active tool loop.
 
-Markdown controls the source history, including explicit references into a tool-history sidecar when present. Responses calls replay that history rather than relying on `previous_response_id` or provider-side conversation storage.
+Markdown supplies history for new user turns. Responses calls use explicit input rather than relying on `previous_response_id` or provider-side conversation storage.
 
 ## File Update Behavior
 
@@ -168,16 +168,10 @@ Future work should preserve the text-file workflow:
 
 Additional richer outputs, non-MCP client-executed tools, and generated images should be designed as explicit extensions. They should not be inferred from ordinary assistant text.
 
+## MCP Execution
 
-## MCP and Sidecar History
-
-`tools.py` validates/expands local MCP configuration and uses the official SDK for stdio or Streamable HTTP discovery and calls. Its synchronous facade owns SDK contexts on an AnyIO portal. `tool_loop.py` adds a bounded sequence of model requests and sequential tool execution around the normalized backend event boundary. Model adapters preserve complete native tool calls and reasoning continuation data while continuing to stream answer text.
-
-`history.py` owns UUID references and versioned JSONLiteDB records, always forcing SQLite `DELETE` journal mode with WAL disabled. The Markdown path plus `.db` identifies the sidecar. The conversation writer persists references after database commits; parsing expands completed exchanges into native history without executing them. Sidecars are reserved for MCP tool-call history and future client tool integrations. Reasoning alone never creates a sidecar, even with MCP configured. A sidecar is created only after the model requests a tool call. Reasoning returned during that tool exchange, including the final answer after execution, is retained for native replay in all display modes. Reasoning from a turn without tool calls remains display-only and is not replayed. This is the current storage policy, not a requirement of the sidecar format; revisit it if general provider-native state replay is added. Tool exchanges and native reasoning have separate records, referenced together under `Tools` with `[@sidecar reasoning](uuid)` and `[@sidecar tool exchange](uuid)`. Their payloads are reassembled in native order once. Native reasoning from the final answer after tool execution has a standalone `Tools` reference whose record retains assistant metadata and ordering; it is replayed on later calls. `Reasoning` display blocks have no replay references and are never a native input source.
-
-Markdown controls inclusion/order and editable assistant prose; sidecars supply native grouping, calls/results, and continuation data. Unreferenced records are ignored. Backend changes with native tool history are rejected. Incomplete exchanges stop replay, avoiding automatic retries of uncertain external effects. File helpers copy/move the idle conversation pair and protect destination collisions. Neither SQLite transactions nor paired file operations make Markdown/database updates jointly atomic. See [MCP documentation](../mcp.md) for the user contract and recovery behavior.
-
+`tools.py` validates MCP configuration and executes tools; `tool_loop.py` runs bounded model/tool rounds. Tool calls, results, and provider-native reasoning stay in memory for the active model/tool loop. After control returns to the user, later requests use the Markdown user/assistant conversation only. Tool payloads and native reasoning are not saved or sent on later user turns. Reasoning display remains local-only and does not control the in-memory continuation context.
 
 ### Final Answers and User Blocks
 
-Responses and Messages adapters recover text from a completed native response when no answer text deltas were emitted, without duplicating streamed text. A tool loop requires a final answer; earlier assistant preambles cannot hide an empty or reasoning-only final response. Chat finalization writes an empty `User` block even on failure or interruption, preserving partial text/history and propagating the original error. Incomplete tool records remain non-replayable despite the final user marker.
+Responses and Messages adapters recover completed-payload answer text without duplicating streamed text. A tool loop requires a final answer; earlier preambles cannot hide an empty or reasoning-only final response. Once output starts, every streamed flush leaves an empty User block. Failure and interruption preserve partial text, propagate the original error, and discard in-memory tool context. If nothing was written, the file remains unchanged.

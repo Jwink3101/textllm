@@ -16,7 +16,7 @@ FLAG2ROLE = {
     "--- tools ---": "tools",
 }
 
-LOCAL_ONLY_ROLES = {"note", "reasoning"}
+LOCAL_ONLY_ROLES = {"note", "reasoning", "tools"}
 
 ROLE_NAMES_PATTERN = "|".join(re.escape(role) for role in FLAG2ROLE.values())
 

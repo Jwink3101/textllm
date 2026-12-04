@@ -2,8 +2,8 @@
 
 import getpass
 import hashlib
-import os
 import json
+import os
 import tempfile
 from pathlib import Path
 
@@ -64,7 +64,11 @@ def _remember_conversation(filepath, kind="regular"):
         state = _read_state()
         state[f"last_{kind}"] = os.path.abspath(filepath)
         with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=root, prefix=".state-", suffix=".tmp",
+            mode="w",
+            encoding="utf-8",
+            dir=root,
+            prefix=".state-",
+            suffix=".tmp",
             delete=False,
         ) as stream:
             temporary = Path(stream.name)

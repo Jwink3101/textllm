@@ -1,15 +1,25 @@
 # Changelog
 
-## 0.13.0 (2026-11-24)
+## 0.14.0 (2026-12-04)
 
-**Major Feature: MCP tool support** and required sidecar files (only needed for tools)
+Removed MCP sidecars
+
+- Keep MCP calls, results, and native reasoning in memory only during the active tool loop. Subsequent user turns use saved Markdown conversation text.
+- Raise default MCP limits to 20 complete model/tool rounds and 100 calls. After the execution budget, make one additional request with tools disabled for an answer or a continuation checkpoint; `max_rounds = 10` permits ten full rounds plus an eleventh model request. See [final-request behavior](docs/mcp.md#final-request-at-the-tool-budget).
+
+## 0.13.1 (never released)
+
+- Add opt-in MCP diagnostics at `-vv`: underlying exception tracebacks and live stdio server stderr. Normal verbosity and `-v` keep raw diagnostics suppressed; server verbosity flags remain configured separately. See [MCP logging](docs/mcp.md#call-logging).
+- After writing a new Assistant, Reasoning, or Note block, keep a trailing User block at every streamed file flush, so the last flushed output stays well-formed if cleanup stalls or the process exits without running finalizers. Calls that write no new block leave the file unchanged, including on errors.
+- Accept multiple template directories in `TEXTLLM_TEMPLATE_DIR` as a platform-separated path list or JSON array. The first matching template wins; explicit registrations retain precedence. Detailed template listings show shadowed paths across directories. See [template directories](docs/template_defaults.md#template-directories) for syntax and paths requiring JSON.
+
+## 0.13.0 (2026-11-24)
 
 MCP:
 
 - Connect MCP servers using a URL or command, with optional `bearer_token` authentication supplied literally or through `${NAME}` environment references. Available tools can be called across completion, Responses, and Messages backends.
-- Add a shared tool-execution and native-history replay layer, providing a foundation for future tool integrations beyond MCP.
-- Save tool history and associated reasoning in `conversation.md.db`, referenced from Markdown. Keep both files together when copying or moving a conversation. Reasoning alone does not create a sidecar.
-- Add MCP example templates and progress logs showing when tools run. See [MCP tools and sidecars](docs/mcp.md) for setup and usage.
+- Add a shared tool-execution and in-memory native-context layer, providing a foundation for future tool integrations beyond MCP.
+- Add MCP example templates and progress logs showing when tools run. See [MCP tools](docs/mcp.md) for setup and usage.
 
 Other:
 
@@ -19,10 +29,7 @@ Other:
 
 Minor:
 
-- Use timestamped, random UUIDv7 keys for new tool-history records without adding dependencies.
-- Hide newly written Tools blocks in HTML comments by default. Set `[textllm].tools_display = "block"` for visible blocks; both formats remain readable, including in mixed files. See [MCP tools and sidecars](docs/mcp.md#conversation-history) for compatibility details.
 - Show only names with `--list-templates`; repeat the flag to include paths, sources, and shadowed entries.
-- Order sidecar reasoning references before answers returned in the same completed Responses/Messages payload, grouping adjacent references into one Tools block while preserving earlier streamed text order.
 - Fix reasoning summaries requested with `reasoning_summary = "stderr"` being suppressed by logging verbosity.
 
 ## 0.12.0 (2026-11-24)

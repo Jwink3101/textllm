@@ -1,6 +1,7 @@
 """Deterministic local MCP fixture; never contacts external services."""
 
 import os
+import sys
 
 from mcp.server import MCPServer
 
@@ -26,4 +27,8 @@ def environment() -> str:
 
 
 if __name__ == "__main__":
+    if "-vv" in sys.argv:
+        print("Fixture server diagnostic on stderr", file=sys.stderr, flush=True)
+    if "--fail-startup" in sys.argv:
+        sys.exit(21)
     server.run(transport="stdio")

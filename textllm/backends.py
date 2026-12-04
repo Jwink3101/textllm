@@ -476,7 +476,8 @@ def iter_responses_events(*, model, messages, settings):
                         field = {"output_text": "text", "refusal": "refusal"}.get(kind)
                         if field and (text := _object_get(part, field, "")):
                             yield ModelEvent(
-                                "output_text_delta", text=text,
+                                "output_text_delta",
+                                text=text,
                                 data={"from_completed": True},
                             )
             for citation in _response_citations(response):
@@ -678,7 +679,8 @@ def iter_messages_events(*, model, messages, settings):
                         text := _object_get(block, "text", "")
                     ):
                         yield ModelEvent(
-                            "output_text_delta", text=text,
+                            "output_text_delta",
+                            text=text,
                             data={"from_completed": True},
                         )
             yield ModelEvent("completed", data=message)
@@ -827,7 +829,7 @@ def _sources_markdown(citations):
 
 
 def native_turn(backend, response):
-    """Extract replay data and complete tool calls from a native response.
+    """Extract continuation data and complete tool calls from a native response.
 
     Parameters
     ----------
@@ -839,7 +841,7 @@ def native_turn(backend, response):
     Returns
     -------
     tuple
-        Native replay payload and normalized calls.
+        Native continuation payload and normalized calls.
     """
     response = _plain_mapping(response) or {}
     calls = []
@@ -886,7 +888,7 @@ def native_turn(backend, response):
 
 def _native_items(message, backend):
     if message.get("_backend") != backend:
-        raise ValueError("Cannot replay native history with a different backend")
+        raise ValueError("Cannot continue native context with a different backend")
     native = copy.deepcopy(message["_native"])
     visible = message["content"]
     if backend == "completion":
@@ -906,9 +908,9 @@ def _native_items(message, backend):
     result = []
     for item in native:
         if backend == "responses":
-            # Older sidecars may contain SDK Python field names and absent
+            # SDK payloads may contain Python field names and absent
             # optional fields from model_dump() rather than API wire data.
-            # Repair these on replay without modifying stored history or JSON
+            # Normalize these without modifying native context or JSON
             # tool arguments, where names such as async_ are legitimate data.
             if item.get("type") == "function_call" and "async_" in item:
                 item.setdefault("async", item.pop("async_"))

@@ -32,17 +32,63 @@ Directory discovery uses immediate files ending in lowercase `.md`, removing tha
 
 Names are case-sensitive. Shell-compatible environment registrations should use names matching `[A-Za-z_][A-Za-z0-9_]*`; directory filenames can use spaces, hyphens, and other filename characters. Quote selectors and paths where needed. Named selectors cannot be empty, contain `/` or `\`, or be `.` or `..`.
 
+### Template Directories
+
+`TEXTLLM_TEMPLATE_DIR` accepts a single directory, a platform-separated list, or a JSON array:
+
+All three forms work in the shell environment, a discovered `.env` file, an environment file selected by `TEXTLLM_ENV_PATH`, or a file loaded with `--env`. The same sources can also set `TEXTLLM_TEMPLATE_FILE`, `TEXTLLM_NAMED_TEMPLATE_<name>`, and the other textllm environment settings.
+
+```dotenv
+# One directory
+TEXTLLM_TEMPLATE_DIR="/home/me/templates"
+
+# Multiple directories: colon-separated on Unix, semicolon-separated on Windows
+TEXTLLM_TEMPLATE_DIR="/home/me/templates:/shared/templates"
+
+# JSON supports paths containing the platform separator
+TEXTLLM_TEMPLATE_DIR='["/home/me/templates", "/shared/templates"]'
+```
+
+Directories are searched in order. **The first matching template wins.** Explicit `TEXTLLM_NAMED_TEMPLATE_<name>` registrations take precedence over all directory entries. A selected template that cannot be read is an error; lookup does not fall back to a later copy.
+
+Each directory contributes its immediate, non-hidden files ending in lowercase `.md`. Subdirectories are not searched. Relative paths are resolved against the invocation's working directory.
+
+If the value begins with `[` after leading whitespace, it must be a valid JSON array of nonempty strings. Otherwise, it is split using the platform's path separator (`:` on Unix, `;` on Windows). Empty path-list entries are ignored; they do not select the current directory. An unset or empty value, or `[]`, disables directory discovery. Whitespace in individual paths is preserved.
+
+Use JSON for paths containing the platform separator. For a literal relative path beginning with `[`, prefix it with `./`, such as `./[templates]`. Existing single paths containing the separator now need JSON representation.
+
+Later environment files replace the entire value; directory lists are not merged. Invalid JSON and invalid directories produce errors when discovery or listing is requested, including invalid directories after an earlier match. Direct template paths, explicit registrations, existing conversations, and the built-in template do not require directory discovery.
+
+Do not append a filename to `${TEXTLLM_TEMPLATE_DIR}` when it contains multiple directories. Use a separate variable for a shared base path when registering individual templates.
+
 ### Selection and Precedence
 
-Select a template using `--template`, then `TEXTLLM_TEMPLATE_FILE`, then the built-in template. For a selected `@name`, look up `TEXTLLM_NAMED_TEMPLATE_<name>` first, then `<name>.md` in `TEXTLLM_TEMPLATE_DIR`. An unknown name is an error. Explicit registrations win regardless of which environment file supplied the directory setting.
+Select a template using `--template`, then `TEXTLLM_TEMPLATE_FILE`, then the built-in template. For a selected `@name`, look up `TEXTLLM_NAMED_TEMPLATE_<name>` first, then `<name>.md` in each `TEXTLLM_TEMPLATE_DIR` directory in order. The first directory match wins. An unknown name is an error. Explicit registrations win regardless of which environment file supplied the directory setting.
 
-Registration values are file paths, not other `@name` selectors. Empty, missing, unreadable, or invalid UTF-8 registered files are errors when selected; textllm does not fall back to a directory entry. An empty `TEXTLLM_TEMPLATE_DIR` disables discovery. An invalid directory does not block directly selected paths, explicit registrations, or the built-in template.
+Registration values are file paths, not other `@name` selectors. Empty, missing, unreadable, or invalid UTF-8 registered files are errors when selected; textllm does not fall back to a directory entry. An unset or empty `TEXTLLM_TEMPLATE_DIR`, or `[]`, disables discovery. An invalid directory does not block directly selected paths, explicit registrations, or the built-in template.
 
 Selectors beginning with `@` always mean names, even if a matching literal file exists. Use `--template ./@openai` to select a file literally named `@openai`.
 
 Templates only initialize new conversations. Existing conversations ignore template selection. Changes to a template do not alter conversations already created from it. Lookup and template-read failures occur before creating a new conversation file.
 
 ### Environment Files and Paths
+
+Environment files configure all textllm environment settings, including multiple template directories; they are also useful for provider API keys. For example, save this as `templates.env`:
+
+```dotenv
+TEXTLLM_TEMPLATE_DIR='["personal templates", "shared templates"]'
+TEXTLLM_NAMED_TEMPLATE_special="custom/special.md"
+TEXTLLM_TEMPLATE_FILE=@special
+```
+
+Load it explicitly:
+
+```bash
+textllm --env templates.env --list-templates
+textllm --env templates.env "New chat.md"
+```
+
+The same assignments can go in the discovered `.env` instead. To select an environment file by environment variable, export `TEXTLLM_ENV_PATH=templates.env` before invoking textllm. To configure settings directly in your shell, export the individual variables instead.
 
 Textllm starts with the process environment, then loads `TEXTLLM_ENV_PATH`, the discovered `.env`, and explicit `--env`, in that order. Later files override earlier settings. All template lookup uses the resulting environment.
 
@@ -59,7 +105,7 @@ export TEXTLLM_NAMED_TEMPLATE_special="$HOME/work/custom template.md"
 
 ### Listing and Validation
 
-`--list-templates` loads the environment, lists effective names alphabetically, and exits. Repeat the flag (`--list-templates --list-templates`) to include paths, sources, and directory entries shadowed by explicit registrations. Two or more occurrences show the same details. Names and paths use quoted, escaped strings so whitespace remains unambiguous.
+`--list-templates` loads the environment, lists effective names alphabetically, and exits. Repeat the flag (`--list-templates --list-templates`) to include paths, sources, and directory entries shadowed by explicit registrations or earlier directories. Two or more occurrences show the same details. Names and paths use quoted, escaped strings so whitespace remains unambiguous.
 
 Listing validates effective template files, reports broken entries without hiding the remaining entries, and returns a nonzero status for broken registrations, unreadable files, or directory discovery errors. With no configured templates, it prints configuration guidance and succeeds. It does not create a conversation, read stdin, launch an editor, or call a model, and needs no provider credentials.
 

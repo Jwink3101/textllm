@@ -82,13 +82,13 @@ cp "/tmp/textllm-1000/conversations/20261119T190132.123456Z.md" "Gravity notes.m
 textllm "Gravity notes.md" --prompt "How does relativity change this?"
 ```
 
-If a `.db` sidecar exists, copy it to `Gravity notes.md.db` as well, or use `textllm.copy_conversation(source, destination)` from Python to copy the pair.
-
 Copying leaves the temporary original available to `--temp -c`. Using the saved copy makes it the last regular conversation. Relative image, include, and attachment paths resolve from the conversation's directory; copy any referenced local assets separately and adjust links as needed.
 
 ### MCP Tools
 
-List MCP servers under `[[textllm.mcp]]` using a `url` or `command`. All discovered tools become available to the model. HTTP bearer tokens can be read from environment variables. An actual tool call creates `conversation.md.db` for calls, results, and their associated reasoning. Reasoning alone or unused MCP configuration creates no sidecar; copy or move the Markdown and sidecar together. See [MCP tools and sidecars](docs/mcp.md) for configuration, reasoning behavior, limits, and recovery.
+For MCP troubleshooting, use `-v` for connection progress or `-vv` for underlying error tracebacks and live server stderr. Configure the server's own verbose flags in its `command` separately. See [MCP diagnostics](docs/configuration.md#mcp-servers-textllmmcp).
+
+List MCP servers under `[[textllm.mcp]]` using a `url` or `command`. All discovered tools become available to the model. HTTP bearer tokens can be read from environment variables. Tool calls, results, and provider-native reasoning stay in memory for the active model/tool loop. After control returns to the user, later requests use the Markdown user/assistant conversation only. Tool payloads and native reasoning are not saved or sent on later user turns. Reasoning display remains local-only and does not control the in-memory continuation context. See [MCP tools](docs/mcp.md) for configuration, limits, and interruption behavior.
 
 ### Settings Overrides
 
@@ -135,14 +135,14 @@ Most behavior is governed by command-line flags but there are a few exceptions.
 | `$TEXTLLM_DEFAULT_TEMPERATURE` | Fills `{temperature}` in templates for new chats (default `1.0`); the built-in template comments this setting out, leaving the provider default unless uncommented. |
 | `$TEXTLLM_DEFAULT_HEADER_LEVEL` | Sets the default heading level for newly written role markers when the file does not set `[textllm].header_level`. Use `0` through `6`; the default is `0`. |
 | `$TEXTLLM_TEMPLATE_FILE` | Selects a template path or `@name` for new chats. Overridden by `--template`; does not supply runtime defaults to existing conversations. |
-| `$TEXTLLM_TEMPLATE_DIR` | Directory whose immediate `.md` files define named templates. |
+| `$TEXTLLM_TEMPLATE_DIR` | Directory, platform-separated directory list, or JSON array; immediate `.md` files define names, with the first match winning. |
 | `$TEXTLLM_NAMED_TEMPLATE_<name>` | Registers a template file path as `@name`, overriding a same-named directory entry. |
 
 These can be set before calling textllm or via an environment file, either `.env` or with the `--env` flag. The file can also be specified with `$TEXTLLM_ENV_PATH` except for itself of course. Template selection goes from `--template`, then `$TEXTLLM_TEMPLATE_FILE` from the current environment or loaded environment files, then the built-in default.
 
 Ready-to-use web and prompt-caching templates for OpenAI, Anthropic, and OpenRouter are available in [Example Templates](examples/README.md).
 
-Templates can also be selected by name. Set `TEXTLLM_TEMPLATE_DIR` to a directory of Markdown templates, or register individual files with `TEXTLLM_NAMED_TEMPLATE_<name>`:
+Templates can also be selected by name. Set `TEXTLLM_TEMPLATE_DIR` to one or more directories of Markdown templates, or register individual files with `TEXTLLM_NAMED_TEMPLATE_<name>`:
 
 ```dotenv
 TEXTLLM_TEMPLATE_DIR="${HOME}/.config/textllm/templates"
@@ -157,6 +157,8 @@ textllm --list-templates --list-templates  # Include paths, sources, and shadowe
 
 An explicit registration wins over a same-named directory template. `TEXTLLM_TEMPLATE_FILE=@special` selects a named default. A selector beginning with `@` is always a name; use `./@special` for a literal filename starting with `@`. See [Named Templates](docs/template_defaults.md#named-templates) for discovery, precedence, and environment expansion details.
 
+For multiple directories, use a path list such as `TEXTLLM_TEMPLATE_DIR="personal:shared"` (`;` on Windows), or a JSON array such as `TEXTLLM_TEMPLATE_DIR='["personal", "shared"]'`. All forms work as exported environment variables or in `.env`, the file selected by `TEXTLLM_ENV_PATH`, or a file loaded with `--env PATH`, alongside any other textllm environment settings. The first matching template wins; explicit registrations override directory entries. Empty path-list entries are ignored. See [template directories](docs/template_defaults.md#template-directories) for parsing rules and unusual paths.
+
 For custom templates that should follow environment defaults for different models, omit `model` to use the current default at call time, or use placeholders such as `{model}` and `{temperature}` to record defaults in new files. Omit `temperature` to let the provider choose its default; this is required for models that reject that parameter. To use `$TEXTLLM_DEFAULT_HEADER_LEVEL` for the template's initial role markers, write `{header}--- System ---` and `{header}--- User ---`. For example, `TEXTLLM_DEFAULT_HEADER_LEVEL=2` renders these as `## --- System ---` and `## --- User ---`, unless `[textllm].header_level` or `--header-level` overrides it. See [Template Defaults and Environment Variables](docs/template_defaults.md) for examples.
 
 ### API Environment Variables and Loading
@@ -170,6 +172,8 @@ These can be specified outside of textllm, but you can also store them in a file
 3. Use the `--env` command-line argument
 
 ## Models and Settings
+
+See the [configuration reference](docs/configuration.md) for all local settings, environment variables, CLI options, precedence, and common `[llm]` parameters by backend.
 
 Any model understood by the selected any-llm API can be used. The default backend is the completion API. Set `[textllm].backend = "responses"` for providers and models that implement any-llm's Responses API, or `"messages"` for any-llm's Anthropic-style Messages API. Anthropic uses Messages natively. OpenRouter model names use OpenRouter's native Anthropic-compatible Messages endpoint. Remaining providers may use any-llm's compatibility bridge. Prefer `provider/model` in textllm files. textllm also accepts `provider:model` for compatibility with any-llm examples and older LangChain-era files, and passes the provider and remaining model id to any-llm.
 
@@ -366,6 +370,7 @@ If using `--edit` to edit the file before submitting, it can be useful to open a
 
 ## More Docs
 
+- [Configuration reference](docs/configuration.md)
 - [Settings migration guide](docs/migration_llm_settings.md)
 - [Earlier backend migrations](docs/migration_backends.md)
 - [Template defaults and environment variables](docs/template_defaults.md)

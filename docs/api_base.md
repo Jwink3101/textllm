@@ -25,11 +25,11 @@ Changing the address does not translate API formats. A Chat Completions-compatib
 
 Use the environment variable expected by the selected adapter, such as `OPENAI_API_KEY` for the OpenAI adapter or `ANTHROPIC_API_KEY` for the Anthropic adapter. A gateway may require its own credential in that variable. Some clients require a nonempty key even when a local server does not authenticate; use a non-secret placeholder only if the server permits it.
 
-A top-level `api_key` setting can override the credential, but it is stored in the readable conversation file. Prefer environment variables for secrets. The configured endpoint receives the conversation and supplied inputs, along with the credential used for that request; use credentials intended for that endpoint.
+An `api_key` setting under `[llm]` can override the credential, but it is stored in the readable conversation file. Prefer environment variables for secrets. The configured endpoint receives the conversation and supplied inputs, along with the credential used for that request; use credentials intended for that endpoint.
 
 ## Responses and Messages
 
-To use a Responses-compatible endpoint, set `backend = "responses"` under `[textllm]` and retain the top-level `api_base`. For native Anthropic-compatible Messages, use the `anthropic/` prefix, `backend = "messages"`, and a top-level `max_tokens` setting. Follow the endpoint's documented base URL and authentication requirements.
+To use a Responses-compatible endpoint, set `backend = "responses"` under `[textllm]` and retain `api_base` under `[llm]`. For native Anthropic-compatible Messages, use the `anthropic/` prefix, `backend = "messages"`, and a `max_tokens` setting under `[llm]`. Follow the endpoint's documented base URL and authentication requirements.
 
 OpenRouter Messages is a special case already handled by textllm:
 
@@ -42,7 +42,7 @@ max_tokens = 16000
 backend = "messages"
 ```
 
-This selects Anthropic transport with the base URL `https://openrouter.ai/api` and `OPENROUTER_API_KEY`, reaching `/api/v1/messages`. No explicit `api_base` is needed. A top-level `api_base` or `api_key` overrides the corresponding default. Other OpenRouter backends use their normal any-llm provider adapter.
+This selects Anthropic transport with the base URL `https://openrouter.ai/api` and `OPENROUTER_API_KEY`, reaching `/api/v1/messages`. No explicit `api_base` is needed. An `api_base` or `api_key` under `[llm]` overrides the corresponding default. Other OpenRouter backends use their normal any-llm provider adapter.
 
 ## Automatic Titles and Existing Conversations
 

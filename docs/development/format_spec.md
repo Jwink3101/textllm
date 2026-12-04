@@ -129,7 +129,7 @@ The supported roles map to model roles as follows:
 | `--- Assistant ---` | `assistant` |
 | `--- Note ---` | Not sent; local-only content |
 | `--- Reasoning ---` | Local display text; never sent |
-| `--- Tools ---` | Sidecar references expanded into native tool exchanges and associated reasoning |
+| `--- Tools ---` | Local-only content, excluded from model requests |
 
 `Note` and `Reasoning` blocks are retained in the parsed file representation but omitted from every model request. This includes normal chat calls and the conversation content used for automatic title generation. Local-only blocks may appear between any role blocks, and a trailing local-only block does not change which model message is considered last.
 
@@ -217,7 +217,7 @@ The description remains text context. textllm appends the included contents afte
 
 As with local attachments, included files are reread on each invocation. Their expanded contents are not persisted in the conversation file, so later requests use the current file contents even for directives in earlier turns.
 
-Assistant messages are persisted as text. Responses and Messages URL citations are appended to the assistant text as a conventional Markdown `### Sources` section. The sources are therefore ordinary assistant content on later turns. MCP calls/results and their associated reasoning/continuation data are persisted in the adjacent sidecar, as described in [MCP tools and sidecars](../mcp.md). Hosted search data is not generally replayed; native payloads retained for tool continuation may contain additional provider items. Assistant-generated images and unreturned hidden reasoning are not supported.
+Assistant messages are persisted as text. Responses and Messages URL citations are appended to the assistant text as a conventional Markdown `### Sources` section. The sources are therefore ordinary assistant content on later turns. MCP calls/results and native reasoning remain in memory during the active invocation; later user turns read only Markdown conversation text. Assistant-generated images and unreturned hidden reasoning are not supported.
 
 When `[textllm].reasoning_summary = "block"`, provider-returned reasoning-summary content is written as local-only `Reasoning` blocks in stream-event order. For the Messages backend, this includes text from Anthropic `thinking` blocks. A response may contain alternating `Reasoning` and `Assistant` blocks. Reasoning remains visible to the reader but is excluded from future model and automatic-title requests; assistant blocks that become adjacent after that filtering are merged with a blank line. This is distinct from hidden chain-of-thought that a provider does not return, which textllm cannot request or store.
 
@@ -247,37 +247,10 @@ Producers should:
 
 ## Extension Guidance
 
-Future extensions should keep the file readable as Markdown and avoid changing the meaning of existing role blocks. New model capabilities should prefer explicit syntax or clearly documented settings over inference from ordinary prose. Provider-hosted tools are configured explicitly in TOML; MCP tools use explicit local settings and sidecar references; other client-executed tool types remain future extensions.
+Future extensions should keep the file readable as Markdown and avoid changing the meaning of existing role blocks. New model capabilities should prefer explicit syntax or clearly documented settings over inference from ordinary prose. Provider-hosted tools are configured explicitly in TOML; MCP tools use explicit local settings; other client-executed tool types remain future extensions.
 
 When adding textllm-owned metadata, choose names that are unlikely to collide with any-llm provider settings and document whether they belong in TOML settings, preamble text, or message content.
-
 
 ## Environment References
 
 Parsed TOML string values are resolved once against the loaded environment at execution, after source merging. `${NAME}` expands and `$${NAME}` escapes a literal reference. This applies throughout nested provider/local settings, not to keys, non-string types, comments, or conversation text. Template-only creation preserves unresolved references. Missing variables fail before execution mutates the conversation. See [configuration-wide environment references](../../readme.md#environment-references-in-toml).
-
-## Sidecar References
-
-Sidecars are reserved for MCP tool-call history and future client tool integrations. Reasoning alone never creates a sidecar, even with MCP configured. A sidecar is created only after the model requests a tool call. Reasoning returned during that tool exchange, including the final answer after execution, is retained for native replay in all display modes. Reasoning from a turn without tool calls remains display-only and is not replayed. This is the current storage policy, not a requirement of the sidecar format; revisit it if general provider-native state replay is added.
-
-The conventional sidecar is the Markdown path plus `.db`, storing versioned JSONLiteDB records in SQLite `DELETE` journal mode with `wal_mode=False` and a direct `PRAGMA journal_mode=DELETE` on each open, including existing WAL databases. `Tools` blocks require standalone `[@sidecar optional description](uuid)` directives. The description is informational. Each key identifies a reasoning record or tool exchange; reasoning attached to a tool call must precede its exchange in the same block. Reasoning attached to the completed final answer after tool execution is a standalone reference whose record includes the rest of that native assistant response and the original reasoning positions. Consecutive directives share one block. When answer text and native reasoning arrive together in a completed Responses or Messages payload, the reference precedes the Assistant block; earlier streamed text remains in arrival order. A standalone final-answer reference can precede or follow its visible assistant text, and both restore one native assistant response. `Reasoning` blocks contain display text and are never expanded into native history. References resolve against this sidecar only; they are not model-facing text. Missing, malformed, duplicated, incompatible, or incomplete tool references fail explicitly. Unreferenced records are ignored.
-
-`[textllm].tools_display` selects `"comment"` (default) or `"block"` for newly written Tools blocks. Comment mode places a standalone `<!--` line before the Tools marker and a standalone `-->` line after its last reference, retaining heading levels and grouped directives. The reader accepts either form regardless of the setting, including mixed files, and consumes only this reserved wrapper without adding its delimiters to neighboring messages. Unclosed comments, nested comments, and multiple role blocks inside a Tools comment fail explicitly. The writer closes comments before another role, token notes, and the trailing User marker on success, failure, or interruption. Existing files are not rewritten; older readers require visible blocks. Ordinary HTML comments keep their existing behavior.
-
-Markdown owns reference order/inclusion and displayed assistant text. Native tool call/result grouping and continuation data come from the referenced record, with no duplicate assistant text. Removing a reference excludes its record; it does not execute or undo any operation. Displayed reasoning remains local-only. Native reasoning is restored from its explicit directive under `Tools`, either combined with the following tool exchange or restored as a completed assistant response. Its original positions and assistant phase are preserved, and it is sent once. Deleting that directive excludes the reasoning; deleting an exchange requires deleting its associated reasoning directive too. There is no implicit reasoning fallback or alternative reference syntax. Title requests use ordinary user/assistant text and exclude both reference roles.
-
-See [MCP tools and sidecars](../mcp.md) for connection settings, limits, supported outputs, and paired file lifecycle rules.
-
-
-### Sidecar Record Version 1
-
-Each JSONLiteDB record has an `id` UUID string (UUIDv7 for new records), `version = 1`, and a `kind`. Unknown versions fail explicitly. The record kind determines replay behavior; the directive description does not.
-
-| Kind | Stored data |
-| --- | --- |
-| `tools` | Backend/model, round sequence, native assistant payload without reasoning, calls with executor/server/tool identities, definitions, results, and execution status. Optional `reasoning_key` and `reasoning_positions` associate a separate reasoning record. |
-| `reasoning` | Backend, readable `text` when returned, native reasoning payload, and completion status. Final reasoning after tool execution also includes `assistant_native` and `reasoning_positions` to restore that assistant response. |
-
-Tool records progress through `pending`, `running`, and `complete`; uncertain execution is marked `unknown`. `running_call` identifies the active call until successful completion. Only complete exchanges with matching call/result IDs are replayable. Each result retains the original `result`, the model-facing `output`, `call_id`, and `is_error`; these are persisted before the next model request.
-
-Reasoning records are `partial` while streaming after tool execution starts and `complete` when a response finishes. Before the first tool request, reasoning is buffered without creating a database. Completion native reasoning uses provider reasoning fields; Responses and Messages retain native item/block lists and their original positions. Sidecar records are committed before references are written; incomplete and unreferenced records can remain after interruption. Markdown and database writes are not jointly atomic.

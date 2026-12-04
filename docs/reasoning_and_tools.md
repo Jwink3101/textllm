@@ -83,15 +83,15 @@ When updating a template, remember that it only affects new conversations. Updat
 
 The local `reasoning_summary` setting accepts:
 
-- `omit`, the default, which does not display the summary. Reasoning associated with tool calls is still retained in their sidecar.
+- `omit`, the default, which does not display the summary.
 - `block`, which writes it to local-only `--- Reasoning ---` blocks in stream-event order.
 - `stderr`, which writes it directly to standard error after the response completes, independently of CLI verbosity.
 
 These are summaries intentionally returned by the provider. textllm does not request or persist raw hidden chain-of-thought.
 
-Sidecars are reserved for MCP tool-call history and future client tool integrations. Reasoning alone never creates a sidecar, even with MCP configured. A sidecar is created only after the model requests a tool call. Reasoning returned during that tool exchange, including the final answer after execution, is retained for native replay in all display modes. Reasoning from a turn without tool calls remains display-only and is not replayed. This is the current storage policy, not a requirement of the sidecar format; revisit it if general provider-native state replay is added. A `Reasoning` block contains display text only and is written only in `block` mode. Native reasoning is selected by a `[@sidecar reasoning](uuid)` directive under `Tools`, paired with an exchange when making tool calls or standalone with the final answer following tool execution; see [MCP tools and sidecars](mcp.md).
+Tool calls, results, and provider-native reasoning stay in memory for the active model/tool loop. After control returns to the user, later requests use the Markdown user/assistant conversation only. Tool payloads and native reasoning are not saved or sent on later user turns. Reasoning display remains local-only and does not control the in-memory continuation context.
 
-With `block`, reasoning and answer deltas are persisted as they arrive. A stream can therefore produce `Reasoning`, `Assistant`, `Reasoning`, and `Assistant` blocks in sequence. Reasoning remains excluded from later requests, while assistant segments separated by reasoning are merged into one model-facing assistant message on replay. Only assistant text is streamed to standard output.
+With `block`, reasoning and answer deltas are persisted as they arrive. A stream can therefore produce `Reasoning`, `Assistant`, `Reasoning`, and `Assistant` blocks in sequence. Displayed reasoning remains excluded from later requests, while assistant segments separated by reasoning are merged into one model-facing assistant message on replay. Only assistant text is streamed to standard output.
 
 ### OpenRouter Responses
 
@@ -129,7 +129,7 @@ reasoning_summary = "block"
 
 Do not combine an adaptive `thinking` object with `budget_tokens`. Effort belongs in `output_config`, not in `thinking`. Model support and valid effort levels vary, and thinking consumes the same `max_tokens` output allowance as answer text.
 
-Anthropic sends thinking content in `thinking_delta` stream events. textllm treats provider-returned thinking text as its normalized reasoning-summary stream: `omit` omits it from display, `stderr` writes it directly to standard error after the response completes, and `block` writes it to local-only `Reasoning` blocks in event order. This is content deliberately exposed by the provider, not access to unreturned hidden chain-of-thought. Reasoning blocks are excluded from later requests, and textllm retains returned thinking signatures associated with tool calls in the sidecar and can run a client-side MCP tool loop. Native reasoning required for a tool exchange is replayed from that exchange, rather than from displayed reasoning text. See [MCP tools and sidecars](mcp.md).
+Anthropic sends thinking content in `thinking_delta` stream events. textllm uses its normalized reasoning-summary display path: `omit`, `stderr`, or local-only `Reasoning` blocks. Native reasoning and signatures stay in memory during the active MCP tool loop and are excluded from subsequent user turns. See [MCP tools](mcp.md).
 
 The Markdown request is adapted to the Messages shape before any-llm is called:
 
@@ -252,7 +252,7 @@ model = "openai/gpt-6-luna"
 
 The title model uses the conversation's backend. Other provider settings are inherited unless overridden, so they must be supported by the title model and its provider. A different provider prefix is allowed when that provider supports the selected backend and the inherited settings.
 
-Overrides replace entire top-level values rather than merging nested objects. In the first example, the title's `reasoning = { effort = "low" }` replaces the conversation's complete `reasoning` object, so `summary = "auto"` is not inherited. Include every nested field you want to retain in the title override.
+Overrides merge tables recursively. In the first example, the title's `reasoning = { effort = "low" }` changes the effort while retaining the conversation's `summary = "auto"`. Arrays and scalar values replace earlier values. See the [configuration reference](configuration.md#automatic-titles-textllmtitle).
 
 For a Messages conversation, use native title overrides such as:
 
@@ -340,9 +340,9 @@ events = messages(
 ## Limitations
 
 - Responses support depends on the any-llm provider. The completion backend remains the portable default.
-- Messages tool exchanges preserve native tool-use blocks and returned thinking signatures in the sidecar. Standalone reasoning display stays local-only. Other media results and general provider-side state are not supported.
-- textllm replays Markdown and explicitly referenced native tool history on every call, including signed/encrypted reasoning belonging to tool exchanges. It does not use `previous_response_id` or remote conversation storage. Reasoning from turns without tool calls is not retained for native replay.
-- Provider-hosted tools and client-executed MCP tools are supported. Other local tool executors are not implemented. See [MCP tools and sidecars](mcp.md).
+- Messages tool exchanges preserve native tool-use blocks and returned thinking signatures in memory during the active invocation. Other media results and general provider-side state are not supported.
+- Each new user turn uses saved Markdown conversation text. Native tool calls, results, and reasoning last only for the active invocation. textllm does not use `previous_response_id` or remote conversation storage.
+- Provider-hosted tools and client-executed MCP tools are supported. Other local tool executors are not implemented. See [MCP tools](mcp.md).
 - Citations received before interruption may not have reached the completed response, so a partial streamed answer can lack its final source list.
 
 ## Further Reading
@@ -358,5 +358,3 @@ events = messages(
 - [Anthropic adaptive thinking guide](https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking)
 - [Anthropic web search tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool)
 - [Anthropic tool reference](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-reference)
-
-When answer text and native reasoning arrive in the same completed Responses or Messages payload, the reasoning reference is written before the Assistant block. Consecutive sidecar references share a Tools block. Text that streamed before the completed payload keeps its original position.

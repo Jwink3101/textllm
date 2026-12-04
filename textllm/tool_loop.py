@@ -1,13 +1,18 @@
-"""Bounded, incremental model/tool orchestration with durable history."""
+"""Bounded, incremental model/tool orchestration with in-memory context."""
 
 import json
 from contextlib import nullcontext
 from time import monotonic
 
-from .backends import ModelEvent, native_turn, _merge_usage
+from .backends import ModelEvent, _merge_usage, native_turn
 from .config import log
-from .history import Sidecar, split_reasoning
 from .tools import MCPExecutor, model_result, tool_definitions
+
+FINAL_TOOL_PROMPT = """No further tool calls are available for this turn. Give the user the most useful response you can from the information already gathered.
+
+If you can answer the request, do so. Otherwise, provide a continuation checkpoint: summarize what you established, preserve the key facts, sources, identifiers, and intermediate results needed to continue, and explain what remains unresolved and the next steps.
+
+The next turn will retain this response but will not retain the tool calls, results, or native reasoning. Include enough concrete detail to continue without repeating completed work where possible. Clearly distinguish completed actions from planned actions and uncertain outcomes."""
 
 
 def iter_tool_events(
@@ -19,10 +24,8 @@ def iter_tool_events(
     settings,
     servers,
     limits,
-    filepath,
-    persist=True,
 ):
-    """Stream model turns and execute requested tools with durable replay data.
+    """Stream model turns and execute requested tools with context scoped to this invocation.
 
     Parameters
     ----------
@@ -38,24 +41,17 @@ def iter_tool_events(
         Validated MCP servers.
     limits : dict
         Validated local tool limits.
-    filepath : str or path-like
-        Markdown path for the adjacent sidecar.
-    persist : bool, optional
-        Write history when updating a conversation file.
 
     Yields
     ------
     ModelEvent
-        Model events and durable ``history_reference`` events for the writer.
+        Model events for answer, reasoning display, and usage reporting.
     """
-    # Sidecars belong to client tool history, not standalone reasoning. Buffer
-    # reasoning until the first tool request establishes that history is needed.
-    persist = persist and bool(servers)
-    sidecar = Sidecar(filepath)
     context = MCPExecutor(servers, limits["timeout"]) if servers else nullcontext(None)
     working = list(messages)
     call_count = 0
     total_usage = None
+    force_final = False
     with context as executor:
         settings = settings.copy()
         if executor and executor.tools:
@@ -75,22 +71,47 @@ def iter_tool_events(
                         settings.get("include", []) + ["reasoning.encrypted_content"]
                     )
                 )
+        # The execution budget permits N complete tool rounds, followed by
+        # one additional model request that can only answer or leave a checkpoint.
         for round_index in range(limits["max_rounds"] + 1):
+            final_request = (
+                force_final
+                or round_index == limits["max_rounds"]
+                or call_count >= limits["max_calls"]
+            )
+            request_settings = settings
+            if final_request:
+                request_settings = {
+                    key: value
+                    for key, value in settings.items()
+                    if key
+                    not in {
+                        "tools",
+                        "tool_choice",
+                        "max_tool_calls",
+                        "parallel_tool_calls",
+                    }
+                }
+                working.append({"role": "user", "content": FINAL_TOOL_PROMPT})
+                log.warning(
+                    "MCP tool budget reached; requesting an answer or continuation checkpoint without tools"
+                )
             if (
-                len(json.dumps([working, settings], ensure_ascii=True))
+                len(json.dumps([working, request_settings], ensure_ascii=True))
                 > limits["max_context_chars"]
             ):
                 raise ValueError(
                     "Conversation exceeded textllm.tools.max_context_chars"
                 )
             text = []
-            completed_text = []
-            reasoning_record = None
             response = None
             completed = False
             round_usage = None
             for event in events(
-                backend=backend, model=model, messages=working, settings=settings
+                backend=backend,
+                model=model,
+                messages=working,
+                settings=request_settings,
             ):
                 if event.kind == "usage":
                     round_usage = _merge_usage(round_usage, event.data)
@@ -100,23 +121,6 @@ def iter_tool_events(
                     completed = True
                 elif event.kind == "output_text_delta":
                     text.append(event.text)
-                    # These chunks share the completed payload with native
-                    # reasoning. Write its reference before the answer, while
-                    # leaving genuinely streamed chunks in arrival order.
-                    if event.data == {"from_completed": True}:
-                        completed_text.append(event)
-                        continue
-                elif event.kind == "reasoning_summary_delta" and event.text and persist:
-                    if reasoning_record is None:
-                        reasoning_record = {
-                            "kind": "reasoning",
-                            "backend": backend,
-                            "status": "partial",
-                            "text": "",
-                        }
-                    reasoning_record["text"] += event.text
-                    if call_count:
-                        sidecar.save(reasoning_record)
                 # Preserve partial text/reasoning before surfacing stream failures.
                 yield event
             if not completed and servers:
@@ -125,88 +129,24 @@ def iter_tool_events(
                 total_usage = _sum_usage(total_usage or {}, round_usage)
                 yield ModelEvent("usage", data=total_usage)
             native, calls = native_turn(backend, response)
-            tool_native, native_reasoning, reasoning_positions = split_reasoning(
-                native, backend
-            )
-            if persist and (calls or call_count) and (
-                reasoning_record is not None or native_reasoning
-            ):
-                if reasoning_record is None:
-                    reasoning_record = {
-                        "kind": "reasoning",
-                        "backend": backend,
-                        "text": "",
-                    }
-                reasoning_record.update(status="complete", native=native_reasoning)
-                sidecar.save(reasoning_record)
             if not calls:
-                if persist and call_count and native_reasoning:
-                    reasoning_record["assistant_native"] = tool_native
-                    reasoning_record["reasoning_positions"] = reasoning_positions
-                    sidecar.save(reasoning_record)
-                    yield ModelEvent(
-                        "history_reference",
-                        data={
-                            "role": "Tools",
-                            "key": reasoning_record["id"],
-                            "description": "reasoning",
-                        },
-                    )
-                yield from completed_text
-                if call_count and not "".join(text).strip():
+                if (call_count or final_request) and not "".join(text).strip():
                     raise ValueError(
                         "Model completed without answer text after tool execution"
                     )
                 return
-            yield from completed_text
-            if not persist:
-                raise ValueError(
-                    "Tool execution requires a persistent conversation writer"
-                )
             if executor is None:
                 raise ValueError(
                     "Model requested a local tool but no MCP server is configured"
                 )
-            if (
-                round_index >= limits["max_rounds"]
-                or call_count + len(calls) > limits["max_calls"]
-            ):
+            if final_request:
                 raise ValueError(
-                    "MCP tool round/call limit exceeded; requested calls were not executed"
+                    "Model requested a local tool during the final tools-disabled response; requested calls were not executed"
                 )
-            arguments = [executor.validate(call) for call in calls]
-            call_count += len(calls)
-            record = {
-                "kind": "tools",
-                "backend": backend,
-                "model": model,
-                "sequence": round_index,
-                "status": "pending",
-                "native": tool_native,
-                "calls": [call | executor.identity(call) for call in calls],
-                "definitions": executor.tools,
-                "results": [],
-            }
-            if reasoning_record is not None:
-                record["reasoning_key"] = reasoning_record["id"]
-                record["reasoning_positions"] = reasoning_positions
-            sidecar.save(record)
-            if reasoning_record is not None:
-                yield ModelEvent(
-                    "history_reference",
-                    data={
-                        "role": "Tools",
-                        "key": reasoning_record["id"],
-                        "description": "reasoning",
-                    },
-                )
-            yield ModelEvent(
-                "history_reference",
-                data={
-                    "role": "Tools",
-                    "key": record["id"],
-                    "description": "tool exchange",
-                },
+            exceeds_calls = call_count + len(calls) > limits["max_calls"]
+            # Reject a batch as a whole rather than executing an arbitrary subset.
+            arguments = (
+                [] if exceeds_calls else [executor.validate(call) for call in calls]
             )
             working.append(
                 {
@@ -216,10 +156,21 @@ def iter_tool_events(
                     "_backend": backend,
                 }
             )
-            for index, (call, parsed) in enumerate(zip(calls, arguments)):
-                record.update(status="running", running_call=call["id"])
-                sidecar.save(record)
-                identity = record["calls"][index]
+            if exceeds_calls:
+                working.extend(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call["id"],
+                        "content": "Tool call not executed: this batch exceeds the remaining textllm.tools.max_calls budget.",
+                        "is_error": True,
+                    }
+                    for call in calls
+                )
+                force_final = True
+                continue
+            call_count += len(calls)
+            for call, parsed in zip(calls, arguments):
+                identity = executor.identity(call)
                 target = ".".join(
                     part
                     for part in (
@@ -244,8 +195,6 @@ def iter_tool_events(
                         call["id"],
                         monotonic() - started,
                     )
-                    record["status"] = "unknown"
-                    sidecar.save(record)
                     raise
                 output, is_error = model_result(result, limits["max_result_chars"])
                 if is_error:
@@ -268,16 +217,6 @@ def iter_tool_events(
                         call["id"],
                         monotonic() - started,
                     )
-                record["results"].append(
-                    {
-                        "call_id": call["id"],
-                        "result": result,
-                        "output": output,
-                        "is_error": is_error,
-                    }
-                )
-                record["status"] = "pending"
-                sidecar.save(record)
                 working.append(
                     {
                         "role": "tool",
@@ -286,9 +225,6 @@ def iter_tool_events(
                         "is_error": is_error,
                     }
                 )
-            record.pop("running_call", None)
-            record["status"] = "complete"
-            sidecar.save(record)
 
 
 def _sum_usage(first, second):

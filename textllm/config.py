@@ -218,24 +218,43 @@ def _registered_templates():
     }
 
 
-def _directory_templates():
-    directory = os.environ.get("TEXTLLM_TEMPLATE_DIR")
-    if not directory:
-        return {}
+def _template_directories():
+    """Parse a platform path list or JSON array without altering literal paths."""
+    value = os.environ.get("TEXTLLM_TEMPLATE_DIR", "")
+    if not value.lstrip().startswith("["):
+        return [path for path in value.split(os.pathsep) if path]
     try:
-        with os.scandir(directory) as entries:
-            templates = {}
-            for entry in entries:
-                if entry.name.startswith(".") or not entry.name.endswith(".md"):
-                    continue
-                name = entry.name[:-3]
-                if "\\" not in name and entry.is_file():
-                    templates[name] = entry.path
-            return templates
-    except OSError as exc:
+        directories = json.loads(value)
+    except ValueError as exc:
         raise ValueError(
-            f"Cannot discover templates in TEXTLLM_TEMPLATE_DIR={directory!r}: {exc}"
+            "TEXTLLM_TEMPLATE_DIR must be a valid JSON array of nonempty strings"
         ) from exc
+    if not isinstance(directories, list) or any(
+        not isinstance(path, str) or not path for path in directories
+    ):
+        raise ValueError(
+            "TEXTLLM_TEMPLATE_DIR must be a JSON array of nonempty strings"
+        )
+    return directories
+
+
+def _directory_templates():
+    """Return discovered paths by name, ordered from winner to shadowed paths."""
+    templates = {}
+    for directory in _template_directories():
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if entry.name.startswith(".") or not entry.name.endswith(".md"):
+                        continue
+                    name = entry.name[:-3]
+                    if "\\" not in name and entry.is_file():
+                        templates.setdefault(name, []).append(entry.path)
+        except (OSError, ValueError) as exc:
+            raise ValueError(
+                f"Cannot discover templates in TEXTLLM_TEMPLATE_DIR directory {directory!r}: {exc}"
+            ) from exc
+    return templates
 
 
 def _resolve_template(selector):
@@ -253,7 +272,7 @@ def _resolve_template(selector):
         return path
     templates = _directory_templates()
     if name in templates:
-        return templates[name]
+        return templates[name][0]
     raise ValueError(
         f"Unknown template {selector!r}; set {_NAMED_TEMPLATE_PREFIX}{name} "
         "or add a matching .md file to TEXTLLM_TEMPLATE_DIR. "
@@ -287,12 +306,14 @@ def _list_templates(details=False):
         failed = True
     for name in sorted(discovered.keys() | registrations.keys()):
         registered = name in registrations
-        path = registrations[name] if registered else discovered[name]
+        paths = discovered.get(name, [])
+        path = registrations[name] if registered else paths[0]
         source = _NAMED_TEMPLATE_PREFIX + name if registered else "TEXTLLM_TEMPLATE_DIR"
-        selector = json.dumps('@' + name)
+        selector = json.dumps("@" + name)
         print(f"{selector} -> {json.dumps(path)} [{source}]" if details else selector)
-        if details and registered and name in discovered:
-            print(f"  overrides {json.dumps(discovered[name])} [TEXTLLM_TEMPLATE_DIR]")
+        if details:
+            for shadowed in paths if registered else paths[1:]:
+                print(f"  overrides {json.dumps(shadowed)} [TEXTLLM_TEMPLATE_DIR]")
         try:
             _validate_template_name(name)
             _read_template("@" + name)

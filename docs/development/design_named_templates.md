@@ -29,7 +29,7 @@ Three environment settings have distinct purposes:
 | --- | --- |
 | `TEXTLLM_TEMPLATE_FILE` | Select the default template, using a path or `@name`. |
 | `TEXTLLM_NAMED_TEMPLATE_<name>` | Register one name with a template file path. |
-| `TEXTLLM_TEMPLATE_DIR` | Discover named templates from one directory. |
+| `TEXTLLM_TEMPLATE_DIR` | Discover named templates from ordered directories; accept a single path, platform-separated list, or JSON array. |
 
 All settings are read after the existing environment-loading sequence completes. There is no implicit templates directory in this initial design; directory discovery is enabled by setting `TEXTLLM_TEMPLATE_DIR`.
 
@@ -102,12 +102,12 @@ First select the template source:
 If the selected source is `@name`, resolve it in this order:
 
 1. `TEXTLLM_NAMED_TEMPLATE_<name>`.
-2. An exactly matching `<name>.md` discovered in `TEXTLLM_TEMPLATE_DIR`.
+2. The first exactly matching `<name>.md` found in the ordered `TEXTLLM_TEMPLATE_DIR` directories.
 3. An unknown-template error.
 
-An explicit registration wins over a directory entry regardless of which environment file supplied either setting. Environment loading determines the final values of settings; named lookup then applies the precedence above.
+An explicit registration wins over a directory entry regardless of which environment file supplied either setting. Environment loading determines the final values of settings; named lookup then applies the precedence above. Later environment files replace the whole directory list rather than merging lists. Malformed lists and invalid directories, even after an earlier match, are errors when discovery is needed. An unreadable winning template never falls back to a later entry.
 
-A registration with an empty value, a missing target, or an unreadable target is an error when selected. Do not fall back to the directory entry: that would hide a broken explicit override. An empty `TEXTLLM_TEMPLATE_DIR` disables directory discovery.
+A registration with an empty value, a missing target, or an unreadable target is an error when selected. Do not fall back to the directory entry: that would hide a broken explicit override. An unset or empty `TEXTLLM_TEMPLATE_DIR`, or `[]`, disables directory discovery. Values beginning with `[` after leading whitespace are JSON arrays of nonempty strings; other values split on `os.pathsep`, ignoring empty entries. Preserve whitespace within paths. Use JSON for separator-containing paths and `./` for literal relative paths beginning with `[`. See [template directory configuration](../template_defaults.md#template-directories).
 
 Resolve and read a selected template before creating a new conversation file, so lookup failures do not leave an empty conversation behind. Report the requested name, the relevant setting or directory, and the failing path where applicable.
 
@@ -126,7 +126,7 @@ TEXTLLM_TEMPLATE_DIR="${HOME}/prompts"
 TEXTLLM_NAMED_TEMPLATE_special="${TEXTLLM_TEMPLATE_DIR}/custom.md"
 ```
 
-Expansion happens while each environment file is loaded. A later file changing `TEXTLLM_TEMPLATE_DIR` does not retroactively change an already-expanded registration. Undefined references can expand to an empty string, so referenced variables should be defined explicitly. See the [python-dotenv documentation](https://github.com/theskumar/python-dotenv#variable-expansion).
+Expansion happens while each environment file is loaded. A later file changing `TEXTLLM_TEMPLATE_DIR` does not retroactively change an already-expanded registration. When configuring multiple directories, use a separate base-path variable for individual registrations instead of appending a filename to `${TEXTLLM_TEMPLATE_DIR}`. Undefined references can expand to an empty string, so referenced variables should be defined explicitly. See the [python-dotenv documentation](https://github.com/theskumar/python-dotenv#variable-expansion).
 
 Preserve textllm's existing loading order, with later files overriding earlier values:
 
@@ -139,7 +139,7 @@ Preserve textllm's existing loading order, with later files overriding earlier v
 
 `--list-templates` loads environment configuration, lists effective registered and directory-discovered names in sorted order, and exits without creating a conversation or calling a model. It does not need provider credentials.
 
-With one `--list-templates`, show only the selectors. With two or more occurrences, also show each effective path and source. When an explicit registration overrides a directory entry, the detailed listing shows the shadowed directory path as additional information. Quote or escape names and paths where needed so whitespace and other filename characters remain unambiguous.
+With one `--list-templates`, show only the selectors. With two or more occurrences, also show each effective path and source. The detailed listing shows every directory path shadowed by an explicit registration or an earlier directory entry. Quote or escape names and paths where needed so whitespace and other filename characters remain unambiguous.
 
 Listing identifies broken entries, such as empty registrations, missing files, or invalid UTF-8, without hiding the remaining entries. Broken entries and failures to inspect the configured directory produce a nonzero exit status. An empty collection explains how to configure templates.
 

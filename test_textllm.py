@@ -138,10 +138,15 @@ def test_state_updates_and_failed_operation(tmp_path, monkeypatch):
     for path, kind in zip(paths, ("regular", "temp")):
         _remember_conversation(path, kind)
     from textllm.state import _state_root
+
     saved = (_state_root() / "state.json").read_text()
-    assert saved == json.dumps(
-        {"last_regular": str(paths[0]), "last_temp": str(paths[1])}, indent=1
-    ) + "\n"
+    assert (
+        saved
+        == json.dumps(
+            {"last_regular": str(paths[0]), "last_temp": str(paths[1])}, indent=1
+        )
+        + "\n"
+    )
     assert not list(_state_root().glob(".state-*.tmp"))
     assert _last_conversation() == str(paths[0])
     assert _last_conversation("temp") == str(paths[1])
@@ -170,6 +175,7 @@ def test_state_write_failure_preserves_response(
     if existing:
         target.write_text(original)
     capsys.readouterr()
+
     def fail_writes(*args, **kwargs):
         raise PermissionError("state write unavailable")
 
@@ -258,9 +264,9 @@ def test_temp_stream_failure_keeps_logged_path_and_partial_response(
         assert str(target) in capsys.readouterr().err
         assert "--- Assistant ---" not in target.read_text()
         yield textllm.ModelEvent("output_text_delta", text="Partial")
-        assert target.read_text().endswith("Partial")
+        assert target.read_text().endswith("Partial\n\n--- User ---\n\n")
         yield textllm.ModelEvent("output_text_delta", text=" answer")
-        assert target.read_text().endswith("Partial answer")
+        assert target.read_text().endswith("Partial answer\n\n--- User ---\n\n")
         raise RuntimeError("stream interrupted")
 
     monkeypatch.setattr(conversation, "iter_model_events", failing_events)
@@ -302,9 +308,12 @@ def test_temp_creation_continuation_and_copy(tmp_path, monkeypatch, capsys):
     convo = textllm.cli(["--temp", "--rename", "--prompt", "First question"])
     target = Path(convo.filepath)
     assert target.parent == _temp_directory()
-    assert datetime.strptime(target.stem, "%Y%m%dT%H%M%S.%fZ").strftime(
-        "%Y%m%dT%H%M%S.%fZ"
-    ) == target.stem
+    assert (
+        datetime.strptime(target.stem, "%Y%m%dT%H%M%S.%fZ").strftime(
+            "%Y%m%dT%H%M%S.%fZ"
+        )
+        == target.stem
+    )
     assert target.read_text().startswith("# title set automatically")
     assert str(target) in capsys.readouterr().err
     assert _last_conversation() == str(regular)
@@ -347,9 +356,20 @@ def test_temp_directory_from_env_file_subprocess(tmp_path):
     env["TEXTLLM_TEST_MODE"] = "1"
     for extra in ([], ["-c"]):
         proc = subprocess.run(
-            [sys.executable, str(LOCAL_LAUNCHER), "--env", str(env_file),
-             "--temp", *extra, "--prompt", "Hello"],
-            cwd=tmp_path, env=env, capture_output=True, text=True,
+            [
+                sys.executable,
+                str(LOCAL_LAUNCHER),
+                "--env",
+                str(env_file),
+                "--temp",
+                *extra,
+                "--prompt",
+                "Hello",
+            ],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
         )
         assert proc.returncode == 0, proc.stderr
         assert str(custom) in proc.stderr
@@ -371,6 +391,7 @@ def test_temp_collision_missing_state_and_failures(tmp_path, monkeypatch, capsys
     with pytest.raises(ValueError):
         textllm.cli(["--temp", "--template", "@unregistered"])
     assert not _temp_directory().exists()
+
     class FixedDatetime(datetime):
         @classmethod
         def now(cls, tz):
@@ -407,7 +428,10 @@ def test_temp_subprocess(tmp_path):
     for extra in ([], ["-c", "--rename"]):
         proc = subprocess.run(
             [sys.executable, str(LOCAL_LAUNCHER), "-t", *extra, "--prompt", "Hello"],
-            cwd=tmp_path, env=env, capture_output=True, text=True,
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
         )
         assert proc.returncode == 0, proc.stderr
         assert "Temporary conversation:" in proc.stderr
@@ -600,21 +624,20 @@ def test_override_temp_subprocess(tmp_path):
     assert "2 user messages" in proc.stdout
     from textllm.state import _last_conversation
 
-    assert (
-        Path(_last_conversation("temp")).read_text().endswith("## --- User ---\n\n")
-    )
+    assert Path(_last_conversation("temp")).read_text().endswith("## --- User ---\n\n")
 
 
 def test_template_literal_placeholders(monkeypatch):
     monkeypatch.setenv("TEXTLLM_DEFAULT_TEMPERATURE", "0.25")
     monkeypatch.setenv("TEXTLLM_DEFAULT_MODEL", "example/model")
-    template = 'temperature = {temperature} # {{temperature}}\nmodel = {model!r}'
+    template = "temperature = {temperature} # {{temperature}}\nmodel = {model!r}"
     assert config.CONFIG.render_template(template) == (
-        'temperature = 0.25 # {temperature}\nmodel = \'example/model\''
+        "temperature = 0.25 # {temperature}\nmodel = 'example/model'"
     )
-    assert config.CONFIG.render_template(
-        "{{model!r}} {{header}} {unknown} {{unknown}}"
-    ) == "{model!r} {header} {unknown} {{unknown}}"
+    assert (
+        config.CONFIG.render_template("{{model!r}} {{header}} {unknown} {{unknown}}")
+        == "{model!r} {header} {unknown} {{unknown}}"
+    )
 
 
 def test_package_public_api():
@@ -1311,7 +1334,9 @@ def test_local_only_blocks_are_never_sent_to_model(monkeypatch):
         clean()
 
 
-def test_title_uses_native_history_and_replaces_original_instructions(tmp_path, monkeypatch):
+def test_title_uses_native_history_and_replaces_original_instructions(
+    tmp_path, monkeypatch
+):
     path = tmp_path / "conversation.md"
     path.write_text("# !!AUTO TITLE!!\n\n--- User ---\n\nQuestion")
     convo = textllm.Conversation(path)
@@ -1334,11 +1359,19 @@ def test_title_uses_native_history_and_replaces_original_instructions(tmp_path, 
     monkeypatch.setattr(convo, "call_llm", fake_call)
     convo.set_title()
 
-    assert calls == [([
-        {"role": "system", "content": conversation.TITLE_SYSTEM_PROMPT},
-        *history[2:],
-        {"role": "user", "content": "Generate a title for the conversation above."},
-    ], True)]
+    assert calls == [
+        (
+            [
+                {"role": "system", "content": conversation.TITLE_SYSTEM_PROMPT},
+                *history[2:],
+                {
+                    "role": "user",
+                    "content": "Generate a title for the conversation above.",
+                },
+            ],
+            True,
+        )
+    ]
     assert path.read_text() == "# Conversation title\n\n--- User ---\n\nQuestion"
 
 
@@ -1972,9 +2005,7 @@ def test_title_call_disables_tools_and_uses_title_settings(monkeypatch):
         with Capture() as cap:
             convo.set_title()
 
-        assert calls == [
-            ("responses", {"reasoning": {"effort": "low"}})
-        ]
+        assert calls == [("responses", {"reasoning": {"effort": "low"}})]
         assert "Token usage:" not in cap.err
         assert path.read_text().startswith("# Safe title")
     finally:
@@ -2182,6 +2213,111 @@ def test_chat_streams_chunks_to_file(monkeypatch):
         clean()
 
 
+@pytest.mark.parametrize("header_level", [0, 2])
+def test_stream_checkpoints_keep_user_tail(tmp_path, monkeypatch, header_level):
+    path = tmp_path / "stream & checkpoints.md"
+    source = "--- User ---\n\nHi"
+    path.write_text(source)
+    prefix = "#" * header_level + " " if header_level else ""
+    tail = f"\n\n{prefix}--- User ---\n\n"
+
+    def events(**kwargs):
+        assert path.read_text() == source
+        yield backends.ModelEvent("output_text_delta", text="Answer \u00e9")
+        assert path.read_text() == (
+            source + f"\n\n{prefix}--- Assistant ---\n\nAnswer \u00e9" + tail
+        )
+        yield backends.ModelEvent("output_text_delta", text="!")
+        assert path.read_text().endswith("Answer \u00e9!" + tail)
+        yield backends.ModelEvent("output_text_delta", text=" Done.")
+        assert path.read_text().endswith("Answer \u00e9! Done." + tail)
+        raise RuntimeError("cleanup failed")
+
+    monkeypatch.setattr(conversation, "iter_tool_events", events)
+    with pytest.raises(RuntimeError, match="cleanup failed"):
+        textllm.Conversation(path).chat(header_level=header_level)
+    written = path.read_text()
+    assert written.count("--- User ---") == 2
+    assert "--- Tools ---" not in written
+    assert written.endswith(" Done." + tail)
+
+
+def test_abrupt_exit_preserves_flushed_user_tail(tmp_path):
+    path = tmp_path / "abrupt & stop.md"
+    path.write_text("--- User ---\n\nHi")
+    script = dedent("""
+        import os
+        import sys
+        from textllm import Conversation, conversation, backends
+
+        path = sys.argv[1]
+        def events(**kwargs):
+            yield backends.ModelEvent("output_text_delta", text="Partial answer.")
+            # Simulate termination without Python exception/finally cleanup.
+            os._exit(23)
+
+        conversation.iter_tool_events = events
+        Conversation(path).chat()
+    """)
+    env = os.environ.copy()
+    env["PYTHON_DOTENV_DISABLED"] = "1"
+    proc = subprocess.run(
+        [sys.executable, "-c", script, str(path)],
+        cwd=LOCAL_LAUNCHER.parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert proc.returncode == 23, proc.stderr
+    written = path.read_text()
+    assert "Partial answer." in written
+    assert written.endswith("\n\n--- User ---\n\n")
+    assert written.count("--- User ---") == 2
+    assert textllm.Conversation(path).messages[-1]["content"] == "Partial answer."
+
+
+@pytest.mark.parametrize("failure", [None, RuntimeError, KeyboardInterrupt])
+def test_user_tail_exists_before_mcp_cleanup(tmp_path, monkeypatch, failure):
+    import textllm.tool_loop as loop
+
+    path = tmp_path / "pending cleanup.md"
+    path.write_text("--- User ---\n\nHi")
+
+    class Executor:
+        tools = []
+
+        def __init__(self, *args):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            # This runs before chat's finally block, and could stall in a real
+            # transport. The fully flushed answer must already have its tail.
+            assert path.read_text().endswith("Answer.\n\n--- User ---\n\n")
+            if failure:
+                raise failure("cleanup stopped")
+
+    def events(**kwargs):
+        yield backends.ModelEvent("output_text_delta", text="Answer.")
+        yield backends.ModelEvent("completed")
+
+    monkeypatch.setattr(loop, "MCPExecutor", Executor)
+    monkeypatch.setattr(conversation, "iter_model_events", events)
+    convo = textllm.Conversation(
+        path, overrides={"textllm": {"mcp": [{"command": ["fixture"]}]}}
+    )
+    if failure:
+        with pytest.raises(failure, match="cleanup stopped"):
+            convo.chat()
+    else:
+        convo.chat()
+    assert path.read_text().count("--- User ---") == 2
+    assert not Path(str(path) + ".db").exists()
+
+
 def test_chat_does_not_write_assistant_block_before_first_chunk(monkeypatch):
     clean()
     try:
@@ -2211,7 +2347,7 @@ def test_chat_does_not_write_assistant_block_before_first_chunk(monkeypatch):
 
         text = path.read_text()
         assert "--- Assistant ---" not in text
-        assert text.endswith("--- User ---\n\n")
+        assert text == convo.text
     finally:
         clean()
 
@@ -2245,9 +2381,107 @@ def test_chat_does_not_write_assistant_block_for_empty_stream(monkeypatch):
 
         text = path.read_text()
         assert "--- Assistant ---" not in text
-        assert text.endswith("--- User ---\n\n")
+        assert text == convo.text
     finally:
         clean()
+
+
+@pytest.mark.parametrize("backend", ["completion", "responses", "messages"])
+@pytest.mark.parametrize("outcome", ["empty", "error", "interrupted"])
+@pytest.mark.parametrize("reasoning_mode", ["omit", "stderr"])
+def test_no_written_blocks_leave_file_unchanged(
+    tmp_path, monkeypatch, backend, outcome, reasoning_mode
+):
+    path = tmp_path / "unchanged & failed.md"
+    source = "--- User ---\n\nQuestion\n \t\n\n"
+    path.write_text(source)
+
+    def events(**kwargs):
+        assert path.read_text() == source
+        yield backends.ModelEvent("output_text_delta", text="")
+        yield backends.ModelEvent("reasoning_summary_delta", text="Internal thought.")
+        assert path.read_text() == source
+        if outcome == "error":
+            raise RuntimeError("provider failed")
+        if outcome == "interrupted":
+            raise KeyboardInterrupt("stopped")
+        yield backends.ModelEvent("completed")
+
+    monkeypatch.setattr(conversation, "iter_model_events", events)
+    convo = textllm.Conversation(
+        path,
+        overrides={
+            "textllm": {"backend": backend, "reasoning_summary": reasoning_mode}
+        },
+    )
+    error = {
+        "empty": ValueError,
+        "error": RuntimeError,
+        "interrupted": KeyboardInterrupt,
+    }
+    with pytest.raises(error[outcome]):
+        convo.chat()
+    assert path.read_bytes() == source.encode()
+    assert not Path(str(path) + ".db").exists()
+
+
+@pytest.mark.parametrize("block", [None, "assistant", "reasoning"])
+@pytest.mark.parametrize("failure", [RuntimeError, KeyboardInterrupt])
+def test_user_tail_requires_a_written_block(tmp_path, monkeypatch, block, failure):
+    path = tmp_path / "conditional tail.md"
+    source = "--- User ---\n\nQuestion\n\n \t\n"
+    path.write_text(source)
+    tail = "\n\n## --- User ---\n\n"
+
+    def call(self, **kwargs):
+        writer = kwargs["stream_writer"]
+        writer.write("")
+        writer.write_reasoning("")
+        writer.flush()
+        assert path.read_text() == source
+        if block == "assistant":
+            writer.write("Partial answer.")
+        elif block == "reasoning":
+            writer.write_reasoning("Partial thought.")
+        writer.flush()
+        written = path.read_text()
+        if block:
+            assert written.endswith(tail)
+            assert written.count("--- User ---") == 2
+            assert written.count("<!--") == written.count("-->")
+        else:
+            assert written == source
+        raise failure("stopped")
+
+    monkeypatch.setattr(textllm.Conversation, "call_llm", call)
+    with pytest.raises(failure, match="stopped"):
+        textllm.Conversation(path).chat(header_level=2)
+    if block:
+        assert path.read_text().endswith(tail)
+        assert path.read_text().count("--- User ---") == 2
+    else:
+        assert path.read_bytes() == source.encode()
+
+
+@pytest.mark.parametrize("usage", [None, {"input_tokens": 2, "output_tokens": 3}])
+def test_note_only_response_gets_user_tail_only_with_usage(
+    tmp_path, monkeypatch, usage
+):
+    path = tmp_path / "note only.md"
+    source = "--- User ---\n\nQuestion\n\n"
+    path.write_text(source)
+    monkeypatch.setattr(
+        textllm.Conversation,
+        "call_llm",
+        lambda self, **kwargs: backends.LLMResponse("", usage_metadata=usage),
+    )
+    textllm.Conversation(path).chat(tokens="note")
+    if usage:
+        assert "--- Note ---" in path.read_text()
+        assert path.read_text().endswith("\n\n--- User ---\n\n")
+        assert path.read_text().count("--- User ---") == 2
+    else:
+        assert path.read_bytes() == source.encode()
 
 
 def test_seek_append_point_truncates_trailing_whitespace():
@@ -2682,6 +2916,162 @@ def test_named_template_invalid_or_unknown(template_env, monkeypatch, name):
     assert not Path("new.md").exists()
 
 
+@pytest.mark.parametrize("encoding", ["path-list", "json"])
+@pytest.mark.parametrize("registered", [False, True])
+def test_named_template_multiple_directories(
+    template_env, monkeypatch, capsys, encoding, registered
+):
+    directories = ["personal templates $", "shared templates", "fallback"]
+    for index, directory in enumerate(directories):
+        Path(directory).mkdir()
+        Path(directory, "shared.md").write_text(f"# Directory {index}\n")
+        Path(directory, f"unique{index}.md").write_text(f"# Unique {index}\n")
+    value = (
+        json.dumps(directories)
+        if encoding == "json"
+        else os.pathsep.join(["", *directories, ""])
+    )
+    monkeypatch.setenv("TEXTLLM_TEMPLATE_DIR", value)
+    Path("registered.md").write_text("# Registered\n")
+    if registered:
+        monkeypatch.setenv("TEXTLLM_NAMED_TEMPLATE_shared", "registered.md")
+    textllm.cli(["new.md", "--template", "@shared"])
+    assert Path("new.md").read_text() == (
+        "# Registered\n" if registered else "# Directory 0\n"
+    )
+    textllm.cli(["fallback.md", "--template", "@unique2"])
+    assert Path("fallback.md").read_text() == "# Unique 2\n"
+    capsys.readouterr()
+    textllm.cli(["--list-templates"])
+    assert capsys.readouterr().out.splitlines() == [
+        '"@shared"',
+        '"@unique0"',
+        '"@unique1"',
+        '"@unique2"',
+    ]
+    textllm.cli(["--list-templates", "--list-templates"])
+    out = capsys.readouterr().out
+    winner = "registered.md" if registered else str(Path(directories[0], "shared.md"))
+    assert f'"@shared" -> {json.dumps(winner)}' in out
+    for directory in directories if registered else directories[1:]:
+        assert f'overrides {json.dumps(str(Path(directory, "shared.md")))}' in out
+
+
+@pytest.mark.parametrize("separator", [":", ";"])
+def test_template_directory_platform_separator(template_env, monkeypatch, separator):
+    monkeypatch.setattr(config.os, "pathsep", separator)
+    monkeypatch.setenv(
+        "TEXTLLM_TEMPLATE_DIR",
+        f"{separator}first dir{separator}{separator}last{separator}",
+    )
+    assert config._template_directories() == ["first dir", "last"]
+
+
+@pytest.mark.parametrize("value", ["", "[]", "  []  ", os.pathsep * 3])
+def test_named_template_empty_directories(template_env, monkeypatch, capsys, value):
+    # Empty segments must not discover templates in the current directory.
+    Path("accidental.md").write_text("# Do not discover\n")
+    monkeypatch.setenv("TEXTLLM_TEMPLATE_DIR", value)
+    textllm.cli(["--list-templates"])
+    assert "No named templates configured" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["[", '["dir",]', '[""]', "[1]", "[null]", '[["dir"]]', '["bad\\u0000path"]'],
+)
+def test_named_template_invalid_directory_lists(
+    template_env, monkeypatch, capsys, value
+):
+    monkeypatch.setenv("TEXTLLM_TEMPLATE_DIR", value)
+    with pytest.raises(ValueError, match="TEXTLLM_TEMPLATE_DIR"):
+        textllm.cli(["nested/new.md", "--template", "@missing"])
+    assert not Path("nested/new.md").exists()
+    for count in [1, 2]:
+        with pytest.raises(SystemExit) as exc:
+            textllm.cli(["--list-templates"] * count)
+        assert exc.value.code == 1
+        assert "TEXTLLM_TEMPLATE_DIR" in capsys.readouterr().err
+    Path("direct.md").write_text("# Direct\n")
+    monkeypatch.setenv("TEXTLLM_NAMED_TEMPLATE_direct", "direct.md")
+    textllm.cli(["registered.md", "--template", "@direct"])
+    textllm.cli(["literal.md", "--template", "direct.md"])
+    assert Path("registered.md").read_text() == "# Direct\n"
+
+
+def test_named_template_unusual_directory_paths(template_env, monkeypatch):
+    directory = "templates :; $ [brackets]"
+    Path(directory).mkdir()
+    Path(directory, "special.md").write_text("# Special\n")
+    monkeypatch.setenv("TEXTLLM_TEMPLATE_DIR", "  " + json.dumps([directory]))
+    textllm.cli(["new.md", "--template", "@special"])
+    assert Path("new.md").read_text() == "# Special\n"
+    Path("[templates]").mkdir()
+    Path("[templates]/literal.md").write_text("# Literal\n")
+    monkeypatch.setenv("TEXTLLM_TEMPLATE_DIR", "./[templates]")
+    textllm.cli(["literal.md", "--template", "@literal"])
+    assert Path("literal.md").read_text() == "# Literal\n"
+
+
+def test_named_template_directory_errors_do_not_fall_back(
+    template_env, monkeypatch, capsys
+):
+    for directory in ["first", "second"]:
+        Path(directory).mkdir()
+        Path(directory, "shared.md").write_text("# Fallback\n")
+    Path("first/shared.md").write_bytes(b"\xff")
+    monkeypatch.setenv("TEXTLLM_TEMPLATE_DIR", os.pathsep.join(["first", "second"]))
+    with pytest.raises(ValueError, match="Cannot read template"):
+        textllm.cli(["new.md", "--template", "@shared"])
+    assert not Path("new.md").exists()
+    with pytest.raises(SystemExit):
+        textllm.cli(["--list-templates"])
+    assert "Cannot read template" in capsys.readouterr().err
+    # Even a later invalid directory is reported when the name exists earlier.
+    monkeypatch.setenv(
+        "TEXTLLM_TEMPLATE_DIR", json.dumps(["second", "missing-directory"])
+    )
+    with pytest.raises(ValueError, match="missing-directory"):
+        textllm.cli(["new.md", "--template", "@shared"])
+    assert not Path("new.md").exists()
+
+
+@pytest.mark.parametrize("encoding", ["path-list", "json"])
+def test_named_template_multiple_directories_subprocess(template_env, encoding):
+    for directory in ["first templates", "last templates"]:
+        Path(directory).mkdir()
+        Path(directory, "shared.md").write_text(f"# {directory}\n")
+    Path("first.env").write_text("TEXTLLM_TEMPLATE_DIR=missing-first\n")
+    Path(".env").write_text("TEXTLLM_TEMPLATE_DIR=missing-second\n")
+    directories = ["first templates", "last templates"]
+    value = (
+        json.dumps(directories) if encoding == "json" else os.pathsep.join(directories)
+    )
+    Path("last.env").write_text(f"TEXTLLM_TEMPLATE_DIR='{value}'\n")
+    env = os.environ.copy()
+    env["TEXTLLM_TEST_MODE"] = "1"
+    env["TEXTLLM_ENV_PATH"] = "first.env"
+    env["TEXTLLM_TEMPLATE_DIR"] = "missing-process"
+    env.pop("PYTHON_DOTENV_DISABLED", None)
+    env.pop("TEXTLLM_TEST_OUTPUT_FILE", None)
+    for args in [
+        ["new.md", "--template", "@shared"],
+        ["--list-templates", "--list-templates"],
+    ]:
+        proc = subprocess.run(
+            [sys.executable, str(LOCAL_LAUNCHER), "--env", "last.env", *args],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 0, proc.stderr
+        if "--list-templates" in args:
+            assert '"@shared" -> ' in proc.stdout
+            assert "overrides" in proc.stdout
+            assert "last templates" in proc.stdout
+    assert Path("new.md").read_text() == "# first templates\n"
+
+
 @pytest.mark.parametrize("value", ["", "missing.md", "templates", "binary.md"])
 def test_named_template_broken_override(template_env, monkeypatch, value):
     Path("templates").mkdir()
@@ -2735,7 +3125,9 @@ def test_named_template_listing(template_env, monkeypatch, capsys, count):
 
 
 @pytest.mark.parametrize("count", [1, 2])
-def test_named_template_listing_errors_and_empty(template_env, monkeypatch, capsys, count):
+def test_named_template_listing_errors_and_empty(
+    template_env, monkeypatch, capsys, count
+):
     textllm.cli(["--list-templates"] * count)
     assert "No named templates configured" in capsys.readouterr().out
     Path("valid.md").write_text("# Valid\n")
@@ -2765,8 +3157,8 @@ def test_named_template_existing_conversation_ignores_lookup(template_env, monke
 
 
 def test_named_template_dotenv_loading(template_env, monkeypatch):
-    from dotenv import load_dotenv
     import dotenv.main
+    from dotenv import load_dotenv
 
     monkeypatch.setattr(cli_module, "load_dotenv", load_dotenv)
     monkeypatch.setattr(dotenv.main, "find_dotenv", lambda: str(template_env / ".env"))
@@ -2919,13 +3311,19 @@ if __name__ == "__main__":
 
 @pytest.mark.parametrize("backend", ["completion", "responses", "messages"])
 @pytest.mark.parametrize("temperature", [None, 0.4])
-def test_optional_temperature_reaches_chat_and_title(tmp_path, monkeypatch, backend, temperature):
+def test_optional_temperature_reaches_chat_and_title(
+    tmp_path, monkeypatch, backend, temperature
+):
     monkeypatch.setenv("TEXTLLM_DEFAULT_TEMPERATURE", "0.75")
     monkeypatch.setenv("TEXTLLM_DEFAULT_MODEL", "openai/test-model")
     path = tmp_path / "conversation with spaces.md"
-    setting = "# temperature = 0.75" if temperature is None else f"temperature = {temperature}"
+    setting = (
+        "# temperature = 0.75"
+        if temperature is None
+        else f"temperature = {temperature}"
+    )
     path.write_text(
-        f'# !!AUTO TITLE!!\n\n```toml\n{setting}\n'
+        f"# !!AUTO TITLE!!\n\n```toml\n{setting}\n"
         f'[textllm]\nbackend = "{backend}"\n```\n\n--- User ---\n\nHello'
     )
     convo = textllm.Conversation(path)
@@ -2943,13 +3341,16 @@ def test_optional_temperature_reaches_chat_and_title(tmp_path, monkeypatch, back
     for call in calls:
         assert call["backend"] == backend
         assert call["model"] == "openai/test-model"
-        assert call["settings"] == ({} if temperature is None else {"temperature": temperature})
+        assert call["settings"] == (
+            {} if temperature is None else {"temperature": temperature}
+        )
 
 
 @pytest.mark.parametrize("chunk", ["partial", "complete\n", ""])
 @pytest.mark.parametrize("visible", [True, False])
 def test_console_logging_during_stream(monkeypatch, chunk, visible):
     import logging
+
     from textllm.output import ConsoleHandler
 
     terminal = io.StringIO()
@@ -2984,23 +3385,31 @@ def test_console_logging_during_stream(monkeypatch, chunk, visible):
 
 def test_llm_namespace_normalization():
     original = {
-        "model": "old/model", "reasoning": {"effort": "low", "summary": "auto"},
+        "model": "old/model",
+        "reasoning": {"effort": "low", "summary": "auto"},
         "tools": [{"type": "old"}],
-        "llm": {"model": "new/model", "reasoning": {"effort": "high"},
-                "tools": [{"type": "new"}]},
+        "llm": {
+            "model": "new/model",
+            "reasoning": {"effort": "high"},
+            "tools": [{"type": "new"}],
+        },
         "textllm": {"backend": "responses"},
     }
     normalized = config._normalize_settings(original)
     assert normalized == {
-        "model": "new/model", "reasoning": {"effort": "high", "summary": "auto"},
-        "tools": [{"type": "new"}], "textllm": {"backend": "responses"},
+        "model": "new/model",
+        "reasoning": {"effort": "high", "summary": "auto"},
+        "tools": [{"type": "new"}],
+        "textllm": {"backend": "responses"},
     }
     normalized["tools"][0]["type"] = "changed"
     assert original["llm"]["tools"][0]["type"] == "new"
 
 
-@pytest.mark.parametrize("settings", [{"llm": 1}, {"textllm": False},
-    {"llm": {"textllm": {}}}, {"llm": {"llm": {}}}])
+@pytest.mark.parametrize(
+    "settings",
+    [{"llm": 1}, {"textllm": False}, {"llm": {"textllm": {}}}, {"llm": {"llm": {}}}],
+)
 def test_invalid_llm_namespace(settings):
     with pytest.raises(ValueError):
         config._normalize_settings(settings)
@@ -3009,7 +3418,7 @@ def test_invalid_llm_namespace(settings):
 @pytest.mark.parametrize("backend", ["completion", "responses", "messages"])
 def test_llm_namespace_requests(tmp_path, monkeypatch, caplog, backend):
     path = tmp_path / "namespace.md"
-    source = f'''# !!AUTO TITLE!!
+    source = f"""# !!AUTO TITLE!!
 
 ```toml
 model = "old/model"
@@ -3028,12 +3437,14 @@ model = "openai/title"
 --- User ---
 
 Hello
-'''
+"""
     path.write_text(source)
     requests = []
+
     def capture(**kwargs):
         requests.append(kwargs)
         yield backends.ModelEvent("output_text_delta", "Hello")
+
     # No transport is invoked: inspect the normalized request boundary.
     monkeypatch.setattr(conversation, "iter_model_events", capture)
     convo = textllm.Conversation(path)
@@ -3045,16 +3456,27 @@ Hello
     assert chat["settings"]["reasoning"] == {"effort": "high"}
     assert "tools" in chat["settings"]
     assert "tools" not in title["settings"] and "tool_choice" not in title["settings"]
-    assert all("llm" not in r["settings"] and "textllm" not in r["settings"] for r in requests)
-    assert sum("Root-level model settings are deprecated" in r.message for r in caplog.records) == 1
+    assert all(
+        "llm" not in r["settings"] and "textllm" not in r["settings"] for r in requests
+    )
+    assert (
+        sum(
+            "Root-level model settings are deprecated" in r.message
+            for r in caplog.records
+        )
+        == 1
+    )
     assert path.read_text() == source
 
 
-@pytest.mark.parametrize("fragments, expected, warned", [
-    (["llm.temperature=0.1", "temperature=0.7"], 0.7, True),
-    (["temperature=0.7", "llm.temperature=0.1"], 0.1, True),
-    (["llm.temperature=0.1", "llm.temperature=0.2"], 0.2, False),
-])
+@pytest.mark.parametrize(
+    "fragments, expected, warned",
+    [
+        (["llm.temperature=0.1", "temperature=0.7"], 0.7, True),
+        (["temperature=0.7", "llm.temperature=0.1"], 0.1, True),
+        (["llm.temperature=0.1", "llm.temperature=0.2"], 0.2, False),
+    ],
+)
 def test_llm_override_order_subprocess(tmp_path, fragments, expected, warned):
     path = tmp_path / "chat with spaces & symbols.md"
     source = '# Fixed title\n\n```toml\n[llm]\nmodel="openai/test"\ntemperature=0.9\n```\n\n--- User ---\n\nHello\n'
@@ -3067,7 +3489,9 @@ def test_llm_override_order_subprocess(tmp_path, fragments, expected, warned):
     result = subprocess.run(args, env=env, text=True, capture_output=True)
     assert result.returncode == 0, result.stderr
     assert f"'temperature': {expected}" in result.stderr
-    assert result.stderr.count("Root-level model settings are deprecated") == int(warned)
+    assert result.stderr.count("Root-level model settings are deprecated") == int(
+        warned
+    )
     assert source in path.read_text()
 
 
@@ -3081,7 +3505,9 @@ def test_invalid_llm_override_before_mutation(tmp_path, monkeypatch):
 def test_repository_templates_use_llm_namespace():
     root = Path(__file__).resolve().parent
     for path in (root / "examples" / "templates").glob("*.md"):
-        settings = textllm.Conversation.read_settings(config.CONFIG.render_template(path.read_text()))
+        settings = textllm.Conversation.read_settings(
+            config.CONFIG.render_template(path.read_text())
+        )
         assert "llm" in settings, path
         assert not config._has_legacy_settings(settings), path
         assert config._normalize_settings(settings)["model"]
@@ -3090,14 +3516,14 @@ def test_repository_templates_use_llm_namespace():
 def test_invalid_llm_template_before_creation(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     template = tmp_path / "invalid template.md"
-    template.write_text('# Title\n\n```toml\nllm=5\n```\n\n--- User ---\n')
+    template.write_text("# Title\n\n```toml\nllm=5\n```\n\n--- User ---\n")
     with pytest.raises(ValueError, match="llm must be a TOML table"):
         textllm.cli(["new.md", "--template", str(template)])
     assert not (tmp_path / "new.md").exists()
 
 
 def test_llm_nested_toml_tables_and_arrays():
-    settings = textllm.Conversation.read_settings('''```toml
+    settings = textllm.Conversation.read_settings("""```toml
 [llm]
 model = "openai/test"
 [llm.reasoning]
@@ -3106,25 +3532,15 @@ effort = "high"
 type = "web_search"
 [textllm]
 backend = "responses"
-```''')
+```""")
     normalized = config._normalize_settings(settings)
     assert normalized["reasoning"] == {"effort": "high"}
     assert normalized["tools"] == [{"type": "web_search"}]
     assert not config._has_legacy_settings(settings)
 
 
-# MCP and sidecar tests use only deterministic local fixtures.
+# MCP tests use only deterministic local fixtures.
 MCP_FIXTURE = Path(__file__).resolve().parent / "testresources" / "mcp" / "server.py"
-
-
-def _sidecar_records(path):
-    from textllm.history import Sidecar
-
-    db = Sidecar(path)._open()
-    try:
-        return list(db)
-    finally:
-        db.close()
 
 
 def test_mcp_configuration_expands_once_and_preserves_arguments(monkeypatch):
@@ -3184,8 +3600,9 @@ def test_mcp_invalid_configuration(entries, monkeypatch):
 
 
 def test_mcp_stdio_discovery_execution_validation_and_cleanup():
-    from textllm.tools import MCPExecutor, mcp_config, model_result
     from jsonschema import ValidationError
+
+    from textllm.tools import MCPExecutor, mcp_config, model_result
 
     config_entries = mcp_config(
         [
@@ -3216,81 +3633,11 @@ def test_mcp_stdio_discovery_execution_validation_and_cleanup():
         assert executor.execute({"name": failure}, {})["isError"]
 
 
-@pytest.mark.parametrize("random_bits", [0, 1, (1 << 74) - 1])
-def test_sidecar_uuid7_layout_and_timestamp_order(monkeypatch, random_bits):
-    from uuid import RFC_4122
-    from textllm import history
-
-    timestamp_ms = 0x017F22E279B0
-    monkeypatch.setattr(history.time, "time_ns", lambda: timestamp_ms * 1_000_000)
-
-    def randbits(count):
-        assert count == 74
-        return random_bits
-
-    monkeypatch.setattr(history.secrets, "randbits", randbits)
-    first = history._uuid7()
-    assert first.version == 7
-    assert first.variant == RFC_4122
-    assert first.int >> 80 == timestamp_ms
-    extracted_random = (((first.int >> 64) & 0xFFF) << 62) | (
-        first.int & ((1 << 62) - 1)
-    )
-    assert extracted_random == random_bits
-    timestamp_ms += 1
-    assert str(first) < str(history._uuid7())
-
-
-def test_sidecar_uuid7_randomness_within_millisecond(monkeypatch):
-    from textllm import history
-
-    monkeypatch.setattr(history.time, "time_ns", lambda: 1_700_000_000_000_000_000)
-    values = iter([1, 2, 1 << 62])
-    monkeypatch.setattr(history.secrets, "randbits", lambda count: next(values))
-    keys = [history._uuid7() for _ in range(3)]
-    assert len(set(keys)) == 3
-    assert len({key.int >> 80 for key in keys}) == 1
-
-
-def test_sidecar_uuid_persistence_and_wal_override(tmp_path, monkeypatch):
-    import sqlite3
-    from uuid import UUID
-    from jsonlitedb import JSONLiteDB
-    from textllm.history import Sidecar
-
-    path = tmp_path / "chat & symbols.md"
-    db = JSONLiteDB(str(path) + ".db")
-    assert db.db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-    db.close()
-    sidecar = Sidecar(path)
-    record = {"kind": "reasoning", "text": "saved"}
-    key = sidecar.save(record)
-    assert UUID(key).version == 7
-    # Updating existing records must preserve IDs without generating new ones.
-    monkeypatch.setattr("textllm.history._uuid7", lambda: pytest.fail("New ID"))
-    record["text"] = "updated"
-    sidecar.save(record)
-    assert sidecar.read(key)["text"] == "updated"
-    existing_key = "827bc021-6da3-45fe-95c1-ec37a876ca9c"
-    sidecar.save({"id": existing_key, "kind": "reasoning", "text": "existing"})
-    assert sidecar.read(existing_key)["text"] == "existing"
-    with sqlite3.connect(str(path) + ".db") as connection:
-        assert connection.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
-    connection.close()
-    assert not Path(str(path) + ".db-wal").exists()
-    with pytest.raises(ValueError, match="Unknown"):
-        sidecar.read("827bc021-6da3-45fe-95c1-ec37a876ca9b")
-    with pytest.raises(ValueError, match="Missing"):
-        Sidecar(tmp_path / "missing.md").read(key)
-    assert not (tmp_path / "missing.md.db").exists()
-
-
 @pytest.mark.parametrize("backend", ["completion", "responses", "messages"])
 @pytest.mark.parametrize("reasoning_mode", ["omit", "stderr", "block"])
-def test_mcp_tool_loop_replay_and_markdown_edits(
+def test_mcp_tool_context_ends_at_user_turn(
     tmp_path, monkeypatch, capsys, backend, reasoning_mode
 ):
-    from textllm.history import Sidecar, references
 
     # Explicit stderr output must survive quiet/disabled informational logging.
     monkeypatch.setattr(conversation.log, "disabled", True)
@@ -3370,92 +3717,42 @@ def test_mcp_tool_loop_replay_and_markdown_edits(
     assert ("Private reasoning." in captured.err) == (reasoning_mode == "stderr")
     assert "Private reasoning." not in captured.out
     written = path.read_text()
-    assert "--- Tools ---" in written
+    assert "--- Tools ---" not in written
     assert ("Private reasoning." in written) == (reasoning_mode == "block")
     assert ("--- Reasoning ---" in written) == (reasoning_mode == "block")
-    assert written.count("--- Tools ---") == 1
-    assert "[@sidecar reasoning]" in written
-    assert "[@sidecar tool exchange]" in written
+    assert not Path(str(path) + ".db").exists()
     parsed = textllm.Conversation(path)
-    assert [m["role"] for m in parsed.messages] == [
-        "user",
-        "assistant",
-        "tool",
-        "assistant",
+    assert parsed.messages == [
+        {"role": "user", "content": "Find hello"},
+        {
+            "role": "assistant",
+            "content": (
+                "Checking.\n\nFound hello."
+                if reasoning_mode == "block"
+                else "Checking.Found hello."
+            ),
+        },
     ]
-    assert parsed.messages[1]["content"] == "Checking."
-    assert json.loads(parsed.messages[2]["content"]) == {"value": "hello"}
-    keys = references(written)
-    assert len(keys) == 2
-    assert Sidecar(path).read(keys[0])["text"] == "Private reasoning."
-    exchange = Sidecar(path).read(keys[1])
-    assert exchange["status"] == "complete"
-    assert exchange["calls"][0]["executor"] == "mcp"
-    if reasoning_mode == "omit":
-        # Separate CLI processes must replay calls/results without replaying the
-        # saved schemas, even when the current MCP configuration is removed.
-        assert exchange["definitions"]
-        original_definitions = json.loads(json.dumps(exchange["definitions"]))
-        stored_marker = "HISTORICAL_DEFINITION_MUST_STAY_LOCAL"
-        for definition in exchange["definitions"]:
-            definition["description"] = stored_marker
-        Sidecar(path).save(exchange)
-        capture = tmp_path / "captured request.json"
-        script = dedent("""\
-            import json
-            import sys
-            from pathlib import Path
-            import textllm
-            from textllm import backends, conversation
+    assert len(requests) == 2
+    active = requests[-1]["messages"]
+    assert active[-2]["_native"]
+    assert active[-1]["role"] == "tool"
+    assert json.loads(active[-1]["content"]) == {"value": "hello"}
+    path.write_text(written + "Follow up")
+    requests.clear()
 
-            def events(**kwargs):
-                Path(sys.argv[2]).write_text(json.dumps(kwargs))
-                yield backends.ModelEvent("output_text_delta", text="Follow-up answer.")
-                yield backends.ModelEvent("completed")
+    def followup(**kwargs):
+        requests.append(kwargs)
+        assert all(
+            "_native" not in m and m["role"] != "tool" for m in kwargs["messages"]
+        )
+        yield backends.ModelEvent("output_text_delta", text="Follow-up answer.")
+        yield backends.ModelEvent("completed")
 
-            conversation.iter_model_events = events
-            textllm.cli([
-                sys.argv[1], "--title", "off", "--prompt", "Follow up",
-                *sys.argv[3:],
-            ])
-        """)
-        env = os.environ.copy()
-        env["PYTHON_DOTENV_DISABLED"] = "1"
-        env["TEXTLLM_TEST_MODE"] = "1"
-        for configured in (True, False):
-            proc = subprocess.run(
-                [
-                    sys.executable, "-c", script, str(path), str(capture),
-                    *([] if configured else ["-o", "[textllm]\nmcp=[]"]),
-                ],
-                cwd=LOCAL_LAUNCHER.parent,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-            assert proc.returncode == 0, proc.stderr
-            request = json.loads(capture.read_text())
-            assert stored_marker not in json.dumps(request)
-            assert any(m["role"] == "tool" for m in request["messages"])
-            assert any("_native" in m for m in request["messages"])
-            if configured:
-                from textllm.tools import tool_definitions
-
-                # Current schemas are sent once, with no historical copies.
-                assert request["settings"]["tools"] == tool_definitions(
-                    original_definitions, backend
-                )
-            else:
-                assert "tools" not in request["settings"]
-            assert Sidecar(path).read(keys[1]) == exchange
-    path.write_text(written.replace("Checking.", "Edited explanation."))
-    assert textllm.Conversation(path).messages[1]["content"] == "Edited explanation."
-    # Deleting both reference blocks excludes the original native exchange.
-    path.write_text(
-        written.split("<!--\n--- Tools ---")[0] + "\n\n--- User ---\n\nNew branch\n"
-    )
-    assert all("_native" not in m for m in textllm.Conversation(path).messages)
+    monkeypatch.setattr(conversation, "iter_model_events", followup)
+    textllm.Conversation(path).chat()
+    assert len(requests) == 1
+    assert not Path(str(path) + ".db").exists()
 
 
 def test_mcp_native_backend_streams_and_replay(monkeypatch):
@@ -3628,6 +3925,7 @@ def test_mcp_native_backend_streams_and_replay(monkeypatch):
 @pytest.mark.parametrize("pages", [1, 2])
 def test_mcp_streamable_http_and_bearer(monkeypatch, caplog, authentication, pages):
     import httpx2
+
     from textllm.tools import MCPExecutor, mcp_config
 
     caplog.set_level("DEBUG", logger="textllm")
@@ -3717,16 +4015,21 @@ def test_mcp_streamable_http_and_bearer(monkeypatch, caplog, authentication, pag
         )
 
 
+@pytest.mark.parametrize("diagnostic", [False, True])
 @pytest.mark.parametrize("failure", [None, "connection", "discovery", "interruption"])
 @pytest.mark.parametrize("level", ["DEBUG", "INFO"])
-def test_mcp_setup_logging(monkeypatch, caplog, failure, level):
+def test_mcp_setup_logging(monkeypatch, caplog, failure, level, diagnostic):
+    import logging
     from contextlib import asynccontextmanager
     from itertools import count
+
     import mcp
     import mcp.client.stdio
+
     from textllm import tools
 
     caplog.set_level(level, logger="textllm")
+    monkeypatch.setattr(tools.diagnostics, "level", 10 if diagnostic else 51)
     clock = count()
     monkeypatch.setattr(tools, "monotonic", lambda: next(clock))
     secret = "private-command-argument-and-exception"
@@ -3758,6 +4061,13 @@ def test_mcp_setup_logging(monkeypatch, caplog, failure, level):
             assert executor.tools == []
     logs = "\n".join(r.getMessage() for r in caplog.records if r.name == "textllm")
     assert secret not in logs
+    raw = "\n".join(
+        r.getMessage()
+        + (logging.Formatter().formatException(r.exc_info) if r.exc_info else "")
+        for r in caplog.records
+        if r.name == tools.diagnostics.name
+    )
+    assert (secret in raw) == bool(diagnostic and failure and level == "DEBUG")
     if level == "INFO":
         assert not logs
         return
@@ -3774,32 +4084,56 @@ def test_mcp_setup_logging(monkeypatch, caplog, failure, level):
         assert ("MCP discovery completed:" in logs) == (failure is None)
 
 
-def test_mcp_sidecar_references_and_incomplete_recovery(tmp_path):
-    from textllm.history import Sidecar
-
-    path = tmp_path / "references.md"
-    base = (
-        "# Test\n\n--- User ---\n\nHello\n\n--- Tools ---\n\n[@sidecar tool exchange]("
+@pytest.mark.parametrize("verbosity", [[], ["-v"], ["-vv"], ["-vv", "-q"], ["-qq"]])
+@pytest.mark.parametrize("failure", [None, "startup", "executable"])
+def test_mcp_diagnostics_subprocess(tmp_path, verbosity, failure):
+    env = os.environ.copy()
+    env["PYTHON_DOTENV_DISABLED"] = "1"
+    env["TEXTLLM_TEST_MODE"] = "1"
+    command = [sys.executable, str(MCP_FIXTURE), "-vv"]
+    if failure == "startup":
+        command.append("--fail-startup")
+    elif failure == "executable":
+        command = [str(tmp_path / "missing executable & symbol")]
+    path = tmp_path / "diagnostic chat.md"
+    original = (
+        '# Test\n\n```toml\n[llm]\nmodel="openai/test"\n'
+        '[[textllm.mcp]]\nname="fixture"\ncommand='
+        + json.dumps(command)
+        + "\n```\n\n--- User ---\n\nHello\n"
     )
-    key = "827bc021-6da3-45fe-95c1-ec37a876ca9b"
-    path.write_text(base + key + ")")
-    with pytest.raises(ValueError, match="Missing"):
-        textllm.Conversation(path)
-    sidecar = Sidecar(path)
-    sidecar.save(
-        {"id": key, "kind": "tools", "status": "unknown", "backend": "completion"}
+    path.write_text(original)
+    result = subprocess.run(
+        [sys.executable, str(LOCAL_LAUNCHER), str(path), "--title", "off", *verbosity],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
     )
-    with pytest.raises(ValueError, match="Incomplete"):
-        textllm.Conversation(path)
-    path.write_text(base + "bad-key)")
-    with pytest.raises(ValueError, match="Malformed"):
-        textllm.Conversation(path)
-    path.write_text("# Test\n\n--- User ---\n\nHello")
-    assert len(textllm.Conversation(path).messages) == 1  # orphan ignored
+    diagnostic = verbosity == ["-vv"]
+    server_message = "Fixture server diagnostic on stderr"
+    assert (server_message in result.stderr) == (diagnostic and failure != "executable")
+    assert ("MCP connection or discovery error" in result.stderr) == bool(
+        diagnostic and failure
+    )
+    if diagnostic and failure == "executable":
+        assert "FileNotFoundError" in result.stderr
+        assert "missing executable & symbol" in result.stderr
+    assert server_message not in result.stdout
+    assert server_message not in path.read_text()
+    assert "MCP connection or discovery error" not in path.read_text()
+    assert not Path(str(path) + ".db").exists()
+    if failure:
+        assert result.returncode != 0
+        assert "MCP connection or discovery failed" in result.stderr
+        assert path.read_text() == original
+    else:
+        assert result.returncode == 0, result.stderr
+        assert "1 user messages. Last message ended with: Hello" in result.stdout
 
 
-def test_mcp_failure_persists_unknown_outcome_and_partial_text(tmp_path, monkeypatch):
-    from textllm.history import Sidecar, references
+def test_mcp_interruption_keeps_partial_text_without_retry(tmp_path, monkeypatch):
     from textllm.tools import MCPExecutor
 
     path = tmp_path / "interrupted.md"
@@ -3837,18 +4171,16 @@ def test_mcp_failure_persists_unknown_outcome_and_partial_text(tmp_path, monkeyp
     text = path.read_text()
     assert "Working now." in text
     assert text.endswith("--- User ---\n\n")
-    assert Sidecar(path).read(references(text)[0])["status"] == "unknown"
-    with pytest.raises(ValueError, match="Incomplete"):
-        textllm.Conversation(path)
+    assert textllm.Conversation(path).messages[-1]["content"] == "Working now."
+    assert not Path(str(path) + ".db").exists()
     assert len(executions) == 1
 
 
 @pytest.mark.parametrize("mode", ["omit", "stderr", "block"])
 @pytest.mark.parametrize("configured", [False, True])
-def test_reasoning_without_tool_calls_has_no_sidecar(
+def test_reasoning_without_tool_calls_stays_local(
     tmp_path, monkeypatch, capsys, mode, configured
 ):
-    from textllm.history import references
 
     path = tmp_path / "reasoning.md"
     path.write_text(
@@ -3874,7 +4206,7 @@ def test_reasoning_without_tool_calls_has_no_sidecar(
     assert ("Private summary" in captured.err) == (mode == "stderr")
     assert "Private summary" not in captured.out
     text = path.read_text()
-    assert references(text) == []
+    assert "--- Tools ---" not in text
     assert not Path(str(path) + ".db").exists()
     assert ("Private summary" in text) == (mode == "block")
     assert "Private summary" not in repr(textllm.Conversation(path).messages)
@@ -3882,31 +4214,6 @@ def test_reasoning_without_tool_calls_has_no_sidecar(
     # Displayed reasoning is always local, with no native history reference.
     path.write_text(text.replace("Private summary", "Edited local reasoning"))
     assert "Private summary" not in repr(textllm.Conversation(path).messages)
-
-
-def test_mcp_paired_rename_copy_and_collision(tmp_path, monkeypatch):
-    from textllm.files import copy_conversation
-    from textllm.history import Sidecar
-
-    path = tmp_path / "original & name.md"
-    path.write_text("# Desired title\n\n--- User ---\n\nHello")
-    key = Sidecar(path).save({"kind": "reasoning", "text": "Saved"})
-    collision = tmp_path / "Desired title.md.db"
-    collision.write_bytes(b"do not overwrite")
-    convo = textllm.Conversation(path)
-    convo.rename_by_title()
-    renamed = tmp_path / "Desired title (1).md"
-    assert Path(convo.filepath) == renamed
-    assert not path.exists() and not Path(str(path) + ".db").exists()
-    assert collision.read_bytes() == b"do not overwrite"
-    assert Sidecar(renamed).read(key)["text"] == "Saved"
-    copied = tmp_path / "kept temporary & copy.md"
-    copy_conversation(renamed, copied)
-    assert Sidecar(copied).read(key)["text"] == "Saved"
-    Sidecar(copied).save({"id": key, "kind": "reasoning", "text": "Independent"})
-    assert Sidecar(renamed).read(key)["text"] == "Saved"
-    with pytest.raises(FileExistsError):
-        copy_conversation(renamed, copied)
 
 
 def test_mcp_cli_invalid_config_before_creation_or_prompt_append(tmp_path, monkeypatch):
@@ -3926,24 +4233,36 @@ def test_mcp_cli_invalid_config_before_creation_or_prompt_append(tmp_path, monke
     assert path.read_text() == source
 
 
+@pytest.mark.parametrize("backend", ["completion", "responses", "messages"])
 @pytest.mark.parametrize(
-    "limit, expected",
+    "limit, executions, requests_count",
     [
-        ({"max_calls": 1}, "call limit"),
-        ({"max_rounds": 1}, "round/call limit"),
-        ({"max_context_chars": 1}, "max_context_chars"),
+        ({"max_rounds": 10}, 20, 11),
+        ({"max_rounds": 1}, 2, 2),
+        ({"max_calls": 2}, 2, 2),
+        ({"max_calls": 1}, 0, 2),
+        ({"max_calls": 3}, 2, 3),
+        ({"max_context_chars": 1}, 0, 0),
     ],
 )
-def test_mcp_limits_bound_execution(tmp_path, monkeypatch, limit, expected):
-    from textllm.tool_loop import iter_tool_events
-    from textllm.tools import tool_limits
-    from textllm.history import Sidecar
+@pytest.mark.parametrize(
+    "outcome", ["checkpoint", "empty", "tool", "error", "interrupted"]
+)
+def test_mcp_limits_finish_with_checkpoint(
+    tmp_path, monkeypatch, backend, limit, executions, requests_count, outcome
+):
+    import copy
+
+    import textllm.tool_loop as loop
+
+    executed = []
+    requests = []
+    responses = []
 
     class Executor:
         tools = [
             {"name": "echo", "parameters": {"type": "object"}, "description": "Echo"}
         ]
-        executions = 0
 
         def __init__(self, *args):
             pass
@@ -3955,49 +4274,172 @@ def test_mcp_limits_bound_execution(tmp_path, monkeypatch, limit, expected):
             pass
 
         def validate(self, call):
-            return {}
+            return json.loads(call["arguments"])
 
         def identity(self, call):
-            return {"executor": "mcp", "server": "fixture", "tool": "echo"}
+            return {"server": "fixture", "tool": "echo"}
 
-        def execute(self, *args):
-            self.__class__.executions += 1
-            return {"content": [{"type": "text", "text": "ok"}]}
+        def execute(self, call, args):
+            executed.append(call["id"])
+            return {"content": [{"type": "text", "text": "result-" + call["id"]}]}
 
-    import textllm.tool_loop as loop
-
-    monkeypatch.setattr(loop, "MCPExecutor", Executor)
-
-    def events(**kwargs):
-        yield backends.ModelEvent(
-            "completed",
-            data={
+    def response(index):
+        ids = [f"call-{index}-a", f"call-{index}-b"]
+        if backend == "completion":
+            return {
+                "reasoning_content": f"native-{index}",
                 "tool_calls": [
                     {
-                        "id": str(i),
+                        "id": key,
                         "type": "function",
                         "function": {"name": "echo", "arguments": "{}"},
                     }
-                    for i in range(2)
+                    for key in ids
+                ],
+            }
+        if backend == "responses":
+            return {
+                "output": [
+                    {
+                        "type": "reasoning",
+                        "id": f"r{index}",
+                        "summary": [],
+                        "encrypted_content": f"native-{index}",
+                    },
+                    *[
+                        {
+                            "type": "function_call",
+                            "call_id": key,
+                            "name": "echo",
+                            "arguments": "{}",
+                        }
+                        for key in ids
+                    ],
                 ]
-            },
-        )
+            }
+        return {
+            "content": [
+                {
+                    "type": "thinking",
+                    "thinking": "Thinking",
+                    "signature": f"native-{index}",
+                },
+                *[
+                    {"type": "tool_use", "id": key, "name": "echo", "input": {}}
+                    for key in ids
+                ],
+            ],
+            "stop_reason": "tool_use",
+        }
 
-    path = tmp_path / "bounded.md"
-    with pytest.raises(ValueError, match=expected):
-        list(
-            iter_tool_events(
-                events=events,
-                backend="completion",
-                model="fake",
-                messages=[{"role": "user", "content": "hello"}],
-                settings={},
-                servers=[{}],
-                limits=tool_limits(limit),
-                filepath=path,
-            )
+    checkpoint = (
+        "Found record A. Still needed: verify its status using identifier A-123."
+    )
+
+    def events(**kwargs):
+        requests.append(copy.deepcopy(kwargs))
+        yield backends.ModelEvent("usage", data={"input_tokens": 2, "output_tokens": 3})
+        if "tools" in kwargs["settings"]:
+            data = response(len(requests))
+            responses.append(data)
+            yield backends.ModelEvent("completed", data=data)
+            return
+        assert kwargs["messages"][-1] == {
+            "role": "user",
+            "content": loop.FINAL_TOOL_PROMPT,
+        }
+        assert all(
+            key not in kwargs["settings"]
+            for key in ("tools", "tool_choice", "max_tool_calls", "parallel_tool_calls")
         )
-    assert Executor.executions == (2 if "max_rounds" in limit else 0)
+        if outcome == "error":
+            yield backends.ModelEvent("output_text_delta", text="Partial checkpoint")
+            raise RuntimeError("provider stopped")
+        if outcome == "interrupted":
+            yield backends.ModelEvent("output_text_delta", text="Partial checkpoint")
+            raise KeyboardInterrupt("provider stopped")
+        if outcome == "tool":
+            yield backends.ModelEvent("completed", data=response(len(requests)))
+            return
+        if outcome == "checkpoint":
+            yield backends.ModelEvent("output_text_delta", text=checkpoint)
+        yield backends.ModelEvent("completed")
+
+    monkeypatch.setattr(loop, "MCPExecutor", Executor)
+    monkeypatch.setattr(conversation, "iter_model_events", events)
+    path = tmp_path / "bounded & checkpoint.md"
+    source = "--- User ---\n\nFind records"
+    path.write_text(source)
+    provider = {
+        "model": "test/model",
+        "tools": [{"type": "web_search", "name": "web_search"}],
+        "tool_choice": "required",
+        "max_tool_calls": 20,
+        "parallel_tool_calls": True,
+    }
+    local = {"backend": backend, "mcp": [{"command": ["fixture"]}], "tools": limit}
+    convo = textllm.Conversation(path, overrides={"llm": provider, "textllm": local})
+    expected_error = None
+    if not requests_count:
+        expected_error, match = ValueError, "max_context_chars"
+    elif outcome == "empty":
+        expected_error, match = ValueError, "without answer text"
+    elif outcome == "tool":
+        expected_error, match = ValueError, "final tools-disabled"
+    elif outcome in ("error", "interrupted"):
+        expected_error = RuntimeError if outcome == "error" else KeyboardInterrupt
+        match = "provider stopped"
+    if expected_error:
+        with pytest.raises(expected_error, match=match):
+            convo.chat(tokens="note")
+    else:
+        convo.chat(tokens="note")
+    assert len(executed) == executions
+    assert len(requests) == requests_count
+    if not requests_count:
+        assert path.read_text() == source
+        return
+    assert all(request["settings"]["tools"] for request in requests[:-1])
+    assert provider["tool_choice"] == "required" and len(provider["tools"]) == 1
+    final = requests[-1]["messages"]
+    assistants = [m for m in final if m["role"] == "assistant"]
+    assert [m["_native"] for m in assistants] == [
+        backends.native_turn(backend, data)[0] for data in responses
+    ]
+    results = [m for m in final if m["role"] == "tool"]
+    assert len(results) == 2 * len(responses)
+    assert sum(not m["is_error"] for m in results) == executions
+    for result in results:
+        if result["is_error"]:
+            assert "not executed" in result["content"]
+    if backend == "completion":
+        wire = backends._completion_messages(final)
+    elif backend == "responses":
+        wire = backends._responses_messages(final)
+    else:
+        _, wire = backends._messages_request(final)
+    for i in range(1, len(responses) + 1):
+        assert json.dumps(wire).count(f'native-{i}"') == 1
+    written = path.read_text()
+    assert loop.FINAL_TOOL_PROMPT not in written
+    if outcome == "checkpoint":
+        assert written.count(checkpoint) == 1
+        assert f"input_tokens: {requests_count * 2}" in written
+        assert written.endswith("--- User ---\n\n")
+        assert all("_native" not in m and m["role"] != "tool" for m in convo.messages)
+    elif outcome in ("error", "interrupted"):
+        assert written.endswith("Partial checkpoint\n\n--- User ---\n\n")
+    else:
+        assert written == source
+
+
+def test_tool_limit_defaults_and_overrides():
+    from textllm.tools import tool_limits
+
+    assert tool_limits({})["max_rounds"] == 20
+    assert tool_limits({})["max_calls"] == 100
+    assert tool_limits({"max_rounds": 10, "max_calls": 7})["max_rounds"] == 10
+    assert tool_limits({"max_rounds": 10, "max_calls": 7})["max_calls"] == 7
 
 
 def test_mcp_output_selection_and_size_limits():
@@ -4018,7 +4460,7 @@ def test_mcp_output_selection_and_size_limits():
     ) == ("failure", True)
 
 
-def test_mcp_title_never_connects_and_excludes_sidecar(tmp_path, monkeypatch):
+def test_mcp_title_never_connects(tmp_path, monkeypatch):
     path = tmp_path / "title.md"
     path.write_text(
         '# !!AUTO TITLE!!\n\n```toml\n[llm]\nmodel="test/model"\ntools=[{type="function"}]\ntool_choice="auto"\n[[textllm.mcp]]\ncommand=["must-not-run"]\n```\n\n--- User ---\n\nHello'
@@ -4043,157 +4485,10 @@ def test_mcp_title_never_connects_and_excludes_sidecar(tmp_path, monkeypatch):
     assert not Path(str(path) + ".db").exists()
 
 
-def test_mcp_sidecar_failure_preserves_streamed_text(tmp_path, monkeypatch):
-    from textllm.history import Sidecar
-
-    path = tmp_path / "disk-full.md"
-    source = (
-        "# Test\n\n```toml\n[[textllm.mcp]]\ncommand="
-        + json.dumps([sys.executable, str(MCP_FIXTURE)])
-        + "\n```\n\n--- User ---\n\nHello"
-    )
-    path.write_text(source)
-
-    def events(**kwargs):
-        yield backends.ModelEvent("output_text_delta", text="Flushed answer")
-        yield backends.ModelEvent("reasoning_summary_delta", text="Reasoning")
-        name = kwargs["settings"]["tools"][0]["function"]["name"]
-        yield backends.ModelEvent(
-            "completed",
-            data={
-                "tool_calls": [
-                    {
-                        "id": "c1",
-                        "type": "function",
-                        "function": {"name": name, "arguments": "{}"},
-                    }
-                ]
-            },
-        )
-
-    def fail_save(*args):
-        raise OSError("disk full")
-
-    monkeypatch.setattr(conversation, "iter_model_events", events)
-    monkeypatch.setattr(Sidecar, "save", fail_save)
-    with pytest.raises(OSError, match="disk full"):
-        textllm.Conversation(path).chat()
-    assert "Flushed answer" in path.read_text()
-    assert "[@sidecar" not in path.read_text()
-    assert path.read_text().count("--- User ---") == 2
-
-
-def test_mcp_replay_pairing_backend_duplicate_and_order(tmp_path):
-    from textllm.history import Sidecar
-
-    path = tmp_path / "ordering.md"
-    record = {
-        "kind": "tools",
-        "backend": "completion",
-        "status": "complete",
-        "native": {"role": "assistant", "tool_calls": []},
-        "calls": [{"id": "c1"}],
-        "results": [{"call_id": "c1", "output": "ok", "is_error": False}],
-    }
-    key = Sidecar(path).save(record)
-    block = "\n\n--- Tools ---\n\n[@sidecar tool exchange](" + key + ")"
-    path.write_text("# Test" + block)
-    with pytest.raises(ValueError, match="order"):
-        textllm.Conversation(path)
-    path.write_text("# Test\n\n--- User ---\n\nHi" + block + block)
-    with pytest.raises(ValueError, match="Duplicate"):
-        textllm.Conversation(path)
-    path.write_text(
-        '# Test\n\n```toml\n[textllm]\nbackend="responses"\n```\n\n--- User ---\n\nHi'
-        + block
-    )
-    with pytest.raises(ValueError, match="different backend"):
-        textllm.Conversation(path)
-    record["results"][0]["call_id"] = "other"
-    Sidecar(path).save(record)
-    path.write_text("# Test\n\n--- User ---\n\nHi" + block)
-    with pytest.raises(ValueError, match="pairing"):
-        textllm.Conversation(path)
-
-
-def test_mcp_subprocess_temporary_reasoning_and_keep(tmp_path):
-    from textllm.files import copy_conversation
-    from textllm.history import Sidecar, references
-    from textllm.state import _last_conversation
-
-    env = os.environ.copy()
-    env["PYTHON_DOTENV_DISABLED"] = "1"
-    env["TEXTLLM_DEFAULT_MODEL"] = "openai/test"
-    env.pop("TEXTLLM_TEMPLATE_FILE", None)
-    override = "[[textllm.mcp]]\ncommand=" + json.dumps(
-        [sys.executable, str(MCP_FIXTURE)]
-    )
-    args = [
-        sys.executable,
-        str(LOCAL_LAUNCHER),
-        "--temp",
-        "--title",
-        "off",
-        "--prompt",
-        "Hello",
-        "-o",
-        override,
-        "-o",
-        'textllm.backend="responses"',
-        "-o",
-        'llm.reasoning.summary="auto"',
-    ]
-    result = subprocess.run(args, env=env, cwd=tmp_path, capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    path = Path(_last_conversation("temp"))
-    text = path.read_text()
-    assert references(text) == []
-    assert not Path(str(path) + ".db").exists()
-    kept = tmp_path / "kept & renamed.md"
-    copy_conversation(path, kept)
-    assert kept.exists() and not Path(str(kept) + ".db").exists()
-    assert path.exists() and not Path(str(path) + ".db").exists()
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(LOCAL_LAUNCHER),
-            str(kept),
-            "--title",
-            "off",
-            "--prompt",
-            "Next",
-        ],
-        env=env,
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stderr
-    assert "2 user messages" in result.stdout
-
-
-def test_mcp_corrupt_database_and_unknown_version(tmp_path):
-    from textllm.history import Sidecar
-    import sqlite3
-
-    path = tmp_path / "corrupt.md"
-    key = "827bc021-6da3-45fe-95c1-ec37a876ca9b"
-    path.write_text("# Test\n\n--- Tools ---\n\n[@sidecar reasoning](" + key + ")")
-    dbpath = Path(str(path) + ".db")
-    dbpath.write_bytes(b"not a SQLite database")
-    with pytest.raises(sqlite3.DatabaseError):
-        textllm.Conversation(path)
-    assert dbpath.read_bytes() == b"not a SQLite database"
-    dbpath.unlink()
-    Sidecar(path).save({"id": key, "kind": "reasoning", "version": 999})
-    with pytest.raises(ValueError, match="version"):
-        textllm.Conversation(path)
-
-
 def test_mcp_token_usage_aggregates_rounds(tmp_path, monkeypatch):
+    import textllm.tool_loop as loop
     from textllm.tool_loop import iter_tool_events
     from textllm.tools import tool_limits
-    import textllm.tool_loop as loop
 
     class Executor:
         tools = []
@@ -4248,7 +4543,6 @@ def test_mcp_token_usage_aggregates_rounds(tmp_path, monkeypatch):
             settings={},
             servers=[{}],
             limits=tool_limits({}),
-            filepath=tmp_path / "usage.md",
         )
     )
     usage = [event.data for event in events if event.kind == "usage"]
@@ -4257,33 +4551,6 @@ def test_mcp_token_usage_aggregates_rounds(tmp_path, monkeypatch):
         "output_tokens": 6,
         "details": {"cached": 2},
     }
-
-
-def test_mcp_replay_preserves_assistant_content_blocks():
-    from textllm.history import replay_exchange
-
-    visible = [
-        {"type": "text", "text": "See image"},
-        {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}},
-    ]
-    messages = [
-        {"role": "user", "content": "Hi"},
-        {"role": "assistant", "content": visible},
-    ]
-    native = [{"type": "tool_use", "id": "c1", "name": "echo", "input": {}}]
-    record = {
-        "kind": "tools",
-        "backend": "messages",
-        "status": "complete",
-        "native": native,
-        "calls": [{"id": "c1"}],
-        "results": [{"call_id": "c1", "output": "ok", "is_error": False}],
-    }
-    replay_exchange(messages, record, "messages")
-    _, request = backends._messages_request(messages)
-    assert request[1]["content"][0] == {"type": "text", "text": "See image"}
-    assert request[1]["content"][1]["type"] == "image"
-    assert request[1]["content"][-1] == native[0]
 
 
 def test_mcp_plain_stream_writer_remains_compatible(tmp_path, monkeypatch):
@@ -4306,8 +4573,7 @@ def test_mcp_plain_stream_writer_remains_compatible(tmp_path, monkeypatch):
     assert writer.getvalue() == "Answer"
 
 
-def test_opaque_reasoning_without_tools_does_not_create_sidecar(tmp_path, monkeypatch):
-    from textllm.history import references
+def test_opaque_reasoning_without_tools_stays_local(tmp_path, monkeypatch):
 
     path = tmp_path / "opaque.md"
     path.write_text(
@@ -4323,7 +4589,7 @@ def test_opaque_reasoning_without_tools_does_not_create_sidecar(tmp_path, monkey
 
     monkeypatch.setattr(conversation, "iter_model_events", events)
     textllm.Conversation(path).chat()
-    assert references(path.read_text()) == []
+    assert "--- Tools ---" not in path.read_text()
     assert not Path(str(path) + ".db").exists()
     message = textllm.Conversation(path).messages[-1]
     assert message["role"] == "assistant" and message["content"] == "Answer"
@@ -4349,9 +4615,9 @@ def test_mcp_call_logging_lifecycle_and_stream_safety(
     tmp_path, monkeypatch, prefix, outcome, visible, token_setting
 ):
     import logging
+
     import textllm.tool_loop as loop
     from textllm.output import ConsoleHandler
-    from textllm.history import Sidecar, references
 
     terminal, debug_log = io.StringIO(), io.StringIO()
     handler = ConsoleHandler(terminal)
@@ -4462,13 +4728,11 @@ def test_mcp_call_logging_lifecycle_and_stream_safety(
     else:
         assert "MCP call outcome unknown:" in logs
         assert "not retried automatically" in logs
-        (key,) = references(path.read_text())
-        assert Sidecar(path).read(key)["status"] == "unknown"
     if visible:
         assert "\nINFO: MCP call started:" in terminal.getvalue()
         assert "\n\nINFO: MCP call" not in terminal.getvalue()
     assert "MCP call" not in path.read_text()
-    assert "sensitive-bearer-token" not in json.dumps(_sidecar_records(path))
+    assert not Path(str(path) + ".db").exists()
     for secret in (
         "sensitive-bearer-token",
         "sensitive-argument",
@@ -4740,14 +5004,14 @@ def test_responses_replay_repairs_legacy_sdk_field_names(async_value):
     else:
         assert item["async"] is async_value
     assert item["arguments"] == '{"async_":null}'
-    assert native == original  # Legacy records remain unchanged on disk.
+    assert native == original  # Request adaptation leaves native context unchanged.
 
 
 def test_responses_tool_loop_serializes_real_sdk_models(tmp_path, monkeypatch):
     import any_llm
-    import textllm.tool_loop as loop
     from openai.types.responses import Response, ResponseFunctionToolCall
-    from textllm.history import Sidecar, references
+
+    import textllm.tool_loop as loop
 
     monkeypatch.setattr(config, "TEST_MODE", False)
     monkeypatch.delenv("TEXTLLM_TEST_MODE", raising=False)
@@ -4822,10 +5086,8 @@ def test_responses_tool_loop_serializes_real_sdk_models(tmp_path, monkeypatch):
     )
     textllm.Conversation(path).chat()
     assert len(requests) == 2
-    (key,) = references(path.read_text())
-    native = Sidecar(path).read(key)["native"][0]
-    assert "async_" not in native and "async" not in native
-    assert native["arguments"] == '{"async_":null}'
+    assert not Path(str(path) + ".db").exists()
+    assert "--- Tools ---" not in path.read_text()
 
 
 def test_template_environment_references_do_not_collide_with_placeholders(
@@ -4847,199 +5109,6 @@ def test_template_environment_references_do_not_collide_with_placeholders(
     settings = textllm.Conversation(path).settings
     assert settings["model"] == "test/runtime-model"
     assert settings["extra_body"]["label"] == "${version}"
-
-
-@pytest.mark.parametrize("header_level", [0, 2])
-@pytest.mark.parametrize("display_reasoning", [False, True])
-@pytest.mark.parametrize("tools_display", ["comment", "block"])
-def test_sidecar_reference_blocks_have_compact_spacing(
-    header_level, display_reasoning, tools_display
-):
-    output = io.StringIO()
-    writer = textllm.Conversation._ResponseBlockWriter(
-        output, header_level, tools_display=tools_display
-    )
-    if display_reasoning:
-        writer.write_reasoning("Think.")
-        writer.write_reasoning(" More.")
-    writer.write_reference("Tools", "reason-key", "reasoning")
-    writer.write_reference("Tools", "tool-key-1", "tool exchange")
-    writer.write_reference("Tools", "tool-key-2", "tool exchange")
-    writer.write("Answer.")
-    prefix = "#" * header_level + " " if header_level else ""
-    expected = (
-        (f"\n\n{prefix}--- Reasoning ---\n\nThink. More." if display_reasoning else "")
-        + "\n\n"
-        + ("<!--\n" if tools_display == "comment" else "")
-        + f"{prefix}--- Tools ---\n\n[@sidecar reasoning](reason-key)"
-        + "\n[@sidecar tool exchange](tool-key-1)"
-        + "\n[@sidecar tool exchange](tool-key-2)"
-        + ("\n-->" if tools_display == "comment" else "")
-        + f"\n\n{prefix}--- Assistant ---\n\nAnswer."
-    )
-    assert output.getvalue() == expected
-    assert "\n\n\n" not in output.getvalue()
-    assert all(not line.endswith(" ") for line in output.getvalue().splitlines())
-
-
-@pytest.mark.parametrize("backend", ["completion", "responses", "messages"])
-def test_tools_reasoning_replay_is_controlled_by_explicit_reference(tmp_path, backend):
-    from textllm.history import Sidecar, split_reasoning
-
-    call = {"id": "c1", "name": "search", "arguments": "{}"}
-    if backend == "completion":
-        native = {
-            "role": "assistant",
-            "content": "Working",
-            "reasoning_content": "Native thought",
-            "tool_calls": [
-                {
-                    "id": "c1",
-                    "type": "function",
-                    "function": {"name": "search", "arguments": "{}"},
-                }
-            ],
-        }
-    elif backend == "responses":
-        native = [
-            {
-                "type": "reasoning",
-                "id": "r1",
-                "encrypted_content": "opaque one",
-                "summary": [],
-            },
-            {
-                "type": "message",
-                "role": "assistant",
-                "content": [{"type": "output_text", "text": "Working"}],
-            },
-            {
-                "type": "reasoning",
-                "id": "r2",
-                "encrypted_content": "opaque two",
-                "summary": [],
-            },
-            {
-                "type": "function_call",
-                "call_id": "c1",
-                "name": "search",
-                "arguments": "{}",
-            },
-        ]
-    else:
-        native = [
-            {
-                "type": "thinking",
-                "thinking": "Native one",
-                "signature": "signature one",
-            },
-            {"type": "text", "text": "Working"},
-            {"type": "redacted_thinking", "data": "opaque two"},
-            {"type": "tool_use", "id": "c1", "name": "search", "input": {}},
-        ]
-    path = tmp_path / "explicit reasoning.md"
-    sidecar = Sidecar(path)
-    tool_native, reasoning_native, positions = split_reasoning(native, backend)
-    reason_key = sidecar.save(
-        {
-            "kind": "reasoning",
-            "backend": backend,
-            "status": "complete",
-            "text": "Native thought",
-            "native": reasoning_native,
-        }
-    )
-    tool_key = sidecar.save(
-        {
-            "kind": "tools",
-            "backend": backend,
-            "status": "complete",
-            "native": tool_native,
-            "reasoning_key": reason_key,
-            "reasoning_positions": positions,
-            "calls": [call],
-            "results": [{"call_id": "c1", "output": "Found", "is_error": False}],
-        }
-    )
-    reason_link = f"[@sidecar reasoning]({reason_key})"
-    tool_link = f"[@sidecar tool exchange]({tool_key})"
-    source = (
-        f'# Explicit\n\n```toml\n[textllm]\nbackend="{backend}"\n```\n\n--- User ---\n\nHi'
-        "\n\n--- Reasoning ---\n\nDisplayed explanation\n\n--- Assistant ---\n\nWorking"
-        f"\n\n## --- Tools ---\n\n{reason_link}\n{tool_link}\n\n--- Assistant ---\n\nDone"
-    )
-    path.write_text(source)
-    messages = textllm.Conversation(path).messages
-    assert messages[1]["_native"] == native
-    assert messages[1]["content"] == "Working"
-    assert "Displayed explanation" not in repr(messages)
-    assert sidecar.read(tool_key)["native"] == tool_native
-    assert sidecar.read(reason_key)["native"] == reasoning_native
-    # Display edits affect no replayable payload. Removing its explicit Tools
-    # reference excludes native reasoning, without reloading it implicitly.
-    path.write_text(source.replace("Displayed explanation", "Edited explanation"))
-    assert textllm.Conversation(path).messages[1]["_native"] == native
-    path.write_text(source.replace(reason_link + "\n", ""))
-    assert textllm.Conversation(path).messages[1]["_native"] == tool_native
-    # First-pass databases can still be referenced with the new directive
-    # syntax, but embedded reasoning must not become an implicit fallback.
-    old_record = sidecar.read(tool_key)
-    old_record["native"] = native
-    old_record.pop("reasoning_key")
-    old_record.pop("reasoning_positions")
-    sidecar.save(old_record)
-    assert textllm.Conversation(path).messages[1]["_native"] == tool_native
-    path.write_text(source)
-    assert textllm.Conversation(path).messages[1]["_native"] == native
-    # Restore the association for the mismatch check below.
-    old_record["reasoning_key"] = reason_key
-    old_record["reasoning_positions"] = positions
-    sidecar.save(old_record)
-    # Reordering complete exchanges is allowed, but swapping a reasoning key
-    # into a different exchange is an invalid association.
-    other_key = sidecar.save(
-        {
-            "kind": "reasoning",
-            "backend": backend,
-            "status": "complete",
-            "text": "Other",
-            "native": reasoning_native,
-        }
-    )
-    path.write_text(source.replace(reason_key, other_key))
-    with pytest.raises(ValueError, match="different tool exchange"):
-        textllm.Conversation(path)
-
-
-@pytest.mark.parametrize(
-    "description", ["", " reasoning", " tool exchange", " descriptive label"]
-)
-def test_sidecar_directive_syntax(description):
-    from textllm.history import references
-
-    key = "827bc021-6da3-45fe-95c1-ec37a876ca9b"
-    assert references(f"[@sidecar{description}]({key})") == [key]
-    with pytest.raises(ValueError, match="Malformed"):
-        references(f"@sidecar:{key}")
-
-
-def test_reasoning_reference_under_tools_requires_exchange(tmp_path):
-    from textllm.history import Sidecar
-
-    path = tmp_path / "dangling reasoning.md"
-    key = Sidecar(path).save(
-        {
-            "kind": "reasoning",
-            "backend": "completion",
-            "status": "complete",
-            "native": {},
-        }
-    )
-    path.write_text(
-        f"# Test\n\n--- User ---\n\nHi\n\n--- Tools ---\n\n[@sidecar reasoning]({key})"
-    )
-    with pytest.raises(ValueError, match="must precede"):
-        textllm.Conversation(path)
 
 
 @pytest.mark.parametrize("backend", ["responses", "messages"])
@@ -5087,10 +5156,14 @@ def test_completed_native_payload_answer_is_not_lost_or_duplicated(
     monkeypatch.setattr(any_llm, "responses", responses)
     monkeypatch.setattr(any_llm, "messages", messages)
     answer_events = [
-        event for event in backends.iter_model_events(
-            backend=backend, model="test/model", messages=[],
+        event
+        for event in backends.iter_model_events(
+            backend=backend,
+            model="test/model",
+            messages=[],
             settings={"max_tokens": 1000},
-        ) if event.kind == "output_text_delta"
+        )
+        if event.kind == "output_text_delta"
     ]
     assert len(answer_events) == 1
     assert answer_events[0].data == (None if streamed else {"from_completed": True})
@@ -5107,11 +5180,10 @@ def test_completed_native_payload_answer_is_not_lost_or_duplicated(
 
 @pytest.mark.parametrize("reasoning_where", ["none", "tool_and_final", "final_only"])
 @pytest.mark.parametrize("final_answer", [True, False])
-def test_reasoning_link_conditions_and_user_ending(
+def test_reasoning_after_tools_and_user_ending(
     tmp_path, monkeypatch, reasoning_where, final_answer
 ):
     import textllm.tool_loop as loop
-    from textllm.history import Sidecar, references
 
     class Executor:
         tools = [
@@ -5189,25 +5261,19 @@ def test_reasoning_link_conditions_and_user_ending(
     text = path.read_text()
     assert text.endswith("## --- User ---\n\n")
     assert ("5 + 5 = 10." in text) == final_answer
-    expected_reasoning = int(reasoning_where == "tool_and_final") + int(
-        reasoning_where != "none"
-    )
-    assert text.count("[@sidecar reasoning]") == expected_reasoning
-    keys = references(text)
-    assert len(keys) == 1 + expected_reasoning
-    assert Sidecar(path).read(keys[-1])["status"] == "complete"
+    assert "--- Tools ---" not in text
+    assert not Path(str(path) + ".db").exists()
+    assert all("_native" not in m for m in textllm.Conversation(path).messages)
 
 
 @pytest.mark.parametrize("backend", ["completion", "responses", "messages"])
 @pytest.mark.parametrize("mode", ["omit", "stderr", "block"])
 @pytest.mark.parametrize("mcp_mode", ["disabled", "unused", "used"])
 @pytest.mark.parametrize("final_payload", [False, True])
-@pytest.mark.parametrize("tools_display", ["comment", "block"])
-def test_final_native_reasoning_replays_from_sidecar_not_display(
-    tmp_path, monkeypatch, backend, mode, mcp_mode, final_payload, tools_display
+def test_final_native_reasoning_is_not_sent_on_next_user_turn(
+    tmp_path, monkeypatch, backend, mode, mcp_mode, final_payload
 ):
     import textllm.tool_loop as loop
-    from textllm.history import Sidecar, references
 
     class Executor:
         tools = [{"name": "lookup", "parameters": {"type": "object"}}]
@@ -5305,7 +5371,8 @@ def test_final_native_reasoning_replays_from_sidecar_not_display(
             return
         yield backends.ModelEvent("reasoning_summary_delta", text="Visible thought.")
         yield backends.ModelEvent(
-            "output_text_delta", text=answer,
+            "output_text_delta",
+            text=answer,
             data={"from_completed": True} if final_payload else None,
         )
         yield backends.ModelEvent("completed", data=response)
@@ -5314,83 +5381,33 @@ def test_final_native_reasoning_replays_from_sidecar_not_display(
     path = tmp_path / "final continuation.md"
     path.write_text(
         f'# Test\n\n```toml\n[llm]\nmodel="test/model"\n[textllm]\nbackend="{backend}"\nreasoning_summary="{mode}"\n'
-        + f'tools_display="{tools_display}"\n'
         + ('[[textllm.mcp]]\ncommand=["fixture"]\n' if mcp_mode != "disabled" else "")
         + "```\n\n--- User ---\n\nHi"
     )
     textllm.Conversation(path).chat()
     text = path.read_text()
     assert ("Visible thought." in text) == (mode == "block")
-    if mcp_mode != "used":
-        assert references(text) == []
-        assert not Path(str(path) + ".db").exists()
-        assert all(
-            "_native" not in item for item in textllm.Conversation(path).messages
-        )
-        return
-    _, key = references(text)
-    assert f"[@sidecar reasoning]({key})" in text
-    assert text.count("[@sidecar tool exchange]") == 1
-    answer_position = text.index("--- Assistant ---")
-    reference_position = text.index(f"[@sidecar reasoning]({key})")
-    assert (reference_position < answer_position) == final_payload
-    if final_payload and mode != "block":
-        assert text.count("--- Tools ---") == 1
-        assert f")\n[@sidecar reasoning]({key})" in text
-    record = Sidecar(path).read(key)
-    assert "assistant_native" in record
-    assert record["kind"] == "reasoning"
-    # Display-only reasoning can be edited, added, or removed independently of
-    # the opaque native state. It must never become ordinary model prose.
+    assert "--- Tools ---" not in text
+    assert not Path(str(path) + ".db").exists()
+    # Display edits never become native context or ordinary assistant prose.
     edited = text.replace("Visible thought.", "FORGED DISPLAY")
-    if "FORGED DISPLAY" not in edited:
-        boundary = (
-            "\n\n<!--\n--- Tools ---"
-            if tools_display == "comment"
-            else "\n\n--- Tools ---"
-        )
-        edited = edited.replace(
-            boundary,
-            "\n\n--- Reasoning ---\n\nFORGED DISPLAY" + boundary,
-        )
     path.write_text(edited + "Next question")
     loaded = textllm.Conversation(path)
     loaded.call_llm(loaded.messages)
     messages = requests[-1]["messages"]
-    assistant = [message for message in messages if message["role"] == "assistant"][-1]
-    assert assistant["_native"] == native
-    assert assistant["content"] == answer
-    assert len([message for message in messages if message["role"] == "assistant"]) == 2
-    if backend == "completion":
-        wire = backends._completion_messages(messages)
-    elif backend == "responses":
-        wire = backends._responses_messages(messages)
-        assert (
-            next(item for item in wire if item.get("role") == "assistant")["phase"]
-            == "final_answer"
-        )
-    else:
-        _, wire = backends._messages_request(messages)
-    serialized = json.dumps(wire)
-    assert serialized.count("opaque-value") == 1
+    assert messages[-1] == {"role": "user", "content": "Next question"}
+    assert all("_native" not in m and m["role"] != "tool" for m in messages)
+    serialized = json.dumps(messages)
+    assert "opaque-value" not in serialized
     assert "FORGED DISPLAY" not in serialized
-    assert "_native" not in serialized
-    # Removing the reference block excludes native state without discarding
-    # the editable assistant answer or loading unreferenced database records.
-    without_reference = edited.replace(f"[@sidecar reasoning]({key})", "")
-    without_reference = re.sub(
-        r"\n\n(?:<!--\n--- Tools ---\n\s*-->|--- Tools ---\n\s*(?=---|$))",
-        "\n\n",
-        without_reference,
-    )
-    path.write_text(without_reference + "Next question")
-    assert "opaque-value" not in json.dumps(textllm.Conversation(path).messages)
+    assert "Native thought." not in serialized
+    assert answer in serialized
 
 
 @pytest.mark.parametrize("header_level", range(7))
 def test_commented_tools_parse_like_visible_blocks(header_level):
     marker = "#" * header_level + " " if header_level else ""
-    body = f"{marker}--- Tools ---\n\n[@sidecar tool exchange](key)"
+    body = f"{marker}--- Tools ---\n\nLocal tool details"
     start = "# Test\n\n--- User ---\n\nQuestion\n\n"
     end = "\n\n--- Assistant ---\n\nAnswer\n\n--- User ---\n\nNext"
     visible = textllm.loads(start + body + end)
@@ -5421,99 +5438,207 @@ def test_commented_tools_parse_like_visible_blocks(header_level):
 )
 def test_malformed_tools_comments_fail_before_mutation(tmp_path, tail):
     path = tmp_path / "malformed comment.md"
-    source = (
-        "--- User ---\n\nHi\n\n<!--\n--- Tools ---\n\n[@sidecar tool exchange](key)"
-        + tail
-    )
+    source = "--- User ---\n\nHi\n\n<!--\n--- Tools ---\n\nLocal tool details" + tail
     path.write_text(source)
     with pytest.raises(ValueError, match="Tools comment"):
         textllm.Conversation(path).chat()
     assert path.read_text() == source
 
 
-@pytest.mark.parametrize("value", ['"hidden"', "true", "1", "[]", "{}"])
-def test_invalid_tools_display_fails_before_mutation(tmp_path, value):
-    path = tmp_path / "invalid display.md"
-    source = f"```toml\n[textllm]\ntools_display={value}\n```\n\n--- User ---\n\nHi"
-    path.write_text(source)
-    with pytest.raises(ValueError, match="textllm.tools_display"):
-        textllm.Conversation(path).chat()
-    assert path.read_text() == source
-    assert not Path(str(path) + ".db").exists()
+@pytest.mark.parametrize("backend", ["completion", "responses", "messages"])
+def test_multiple_tool_rounds_keep_exact_native_context(monkeypatch, backend):
+    import copy
 
+    import textllm.tool_loop as loop
+    from textllm.tools import tool_limits
 
-@pytest.mark.parametrize("failure", [ValueError, KeyboardInterrupt])
-@pytest.mark.parametrize("header_level", [0, 2])
-def test_tools_comment_closes_on_chat_failure(
-    tmp_path, monkeypatch, failure, header_level
-):
-    path = tmp_path / "interrupted hidden tools.md"
-    path.write_text("--- User ---\n\nHi")
+    executed = []
 
-    def call(self, **kwargs):
-        writer = kwargs["stream_writer"]
-        writer.write("Checking.")
-        writer.write_reference("Tools", "key", "tool exchange")
-        writer.flush()
-        raise failure("stopped")
+    class Executor:
+        tools = [{"name": "lookup", "parameters": {"type": "object"}}]
 
-    monkeypatch.setattr(textllm.Conversation, "call_llm", call)
-    with pytest.raises(failure, match="stopped"):
-        textllm.Conversation(path).chat(header_level=header_level)
-    source = path.read_text()
-    prefix = "#" * header_level + " " if header_level else ""
-    assert source.endswith(f"\n-->\n\n{prefix}--- User ---\n\n")
-    parsed = textllm.loads(source)
-    assert parsed["conversation"][-1] == {
-        "role": "tools",
-        "content": "[@sidecar tool exchange](key)",
-    }
-    assert parsed["conversation"][1]["content"] == "Checking."
+        def __init__(self, *args):
+            pass
 
+        def __enter__(self):
+            return self
 
-@pytest.mark.parametrize("tokens", ["none", "note"])
-@pytest.mark.parametrize("tools_display", ["comment", "block"])
-def test_final_tools_block_closes_before_notes_and_user(
-    tmp_path, monkeypatch, tokens, tools_display
-):
-    from textllm.backends import LLMResponse
-    from textllm.history import Sidecar
+        def __exit__(self, *args):
+            pass
 
-    path = tmp_path / "final tools and usage.md"
-    source = '```toml\n[textllm]\ntools_display="block"\n```\n\n--- User ---\n\nHi'
-    path.write_text(source)
+        def validate(self, call):
+            return json.loads(call["arguments"])
 
-    def call(self, **kwargs):
-        key = Sidecar(path).save(
-            {
-                "kind": "reasoning",
-                "backend": "completion",
-                "status": "complete",
-                "native": {"reasoning_content": "Native thought"},
-                "assistant_native": {"role": "assistant", "content": "Answer."},
+        def identity(self, call):
+            return {"server": "fixture", "tool": "lookup"}
+
+        def execute(self, call, arguments):
+            executed.append(call["id"])
+            return {"content": [{"type": "text", "text": "result-" + call["id"]}]}
+
+    natives = []
+    requests = []
+
+    def events(**kwargs):
+        requests.append(copy.deepcopy(kwargs))
+        round_index = len(requests) - 1
+        if round_index == 2:
+            yield backends.ModelEvent("output_text_delta", text="Done")
+            yield backends.ModelEvent("completed")
+            return
+        ids = ["first", "second"] if round_index == 0 else ["third"]
+        if backend == "completion":
+            response = {
+                "content": None,
+                "reasoning_details": [
+                    {"type": "reasoning.encrypted", "data": f"opaque-{round_index}"}
+                ],
+                "tool_calls": [
+                    {
+                        "id": key,
+                        "type": "function",
+                        "function": {"name": "lookup", "arguments": "{}"},
+                    }
+                    for key in ids
+                ],
             }
-        )
-        writer = kwargs["stream_writer"]
-        writer.write("Answer.")
-        writer.write_reference("Tools", key, "reasoning")
-        return LLMResponse(
-            "Answer.", usage_metadata={"input_tokens": 2, "output_tokens": 3}
-        )
+        elif backend == "responses":
+            response = {
+                "output": [
+                    {
+                        "type": "reasoning",
+                        "id": f"r{round_index}",
+                        "summary": [],
+                        "encrypted_content": f"opaque-{round_index}",
+                    },
+                    *[
+                        {
+                            "type": "function_call",
+                            "call_id": key,
+                            "name": "lookup",
+                            "arguments": "{}",
+                        }
+                        for key in ids
+                    ],
+                ]
+            }
+        else:
+            response = {
+                "content": [
+                    {
+                        "type": "thinking",
+                        "thinking": "Thinking",
+                        "signature": f"opaque-{round_index}",
+                    },
+                    *[
+                        {"type": "tool_use", "id": key, "name": "lookup", "input": {}}
+                        for key in ids
+                    ],
+                ],
+                "stop_reason": "tool_use",
+            }
+        natives.append(backends.native_turn(backend, response)[0])
+        yield backends.ModelEvent("completed", data=response)
 
-    monkeypatch.setattr(textllm.Conversation, "call_llm", call)
-    textllm.Conversation(
-        path, overrides={"textllm": {"tools_display": tools_display}}
-    ).chat(tokens=tokens)
-    written = path.read_text()
-    assert written.startswith(source)
-    assert written.count("<!--") == written.count("-->") == (tools_display == "comment")
-    assert written.endswith("--- User ---\n\n")
-    if tools_display == "comment":
-        assert written.index("-->") < written.rindex("--- User ---")
-        if tokens == "note":
-            assert written.index("-->") < written.index("--- Note ---")
-    # Reading ignores the saved display choice and restores native state.
-    loaded = textllm.Conversation(path)
-    assert loaded.messages[-1]["content"] == "Answer."
-    assert loaded.messages[-1]["_native"]["reasoning_content"] == "Native thought"
-    assert ("--- Note ---" in written) == (tokens == "note")
+    monkeypatch.setattr(loop, "MCPExecutor", Executor)
+    messages = [{"role": "user", "content": "Look these up"}]
+    events = list(
+        loop.iter_tool_events(
+            events=events,
+            backend=backend,
+            model="test/model",
+            messages=messages,
+            settings={},
+            servers=[{}],
+            limits=tool_limits({}),
+        )
+    )
+    assert executed == ["first", "second", "third"]
+    assert messages == [{"role": "user", "content": "Look these up"}]
+    assert [m["role"] for m in requests[-1]["messages"]] == [
+        "user",
+        "assistant",
+        "tool",
+        "tool",
+        "assistant",
+        "tool",
+    ]
+    assistants = [m for m in requests[-1]["messages"] if m["role"] == "assistant"]
+    assert [m["_native"] for m in assistants] == natives
+    if backend == "completion":
+        wire = backends._completion_messages(requests[-1]["messages"])
+    elif backend == "responses":
+        wire = backends._responses_messages(requests[-1]["messages"])
+    else:
+        _, wire = backends._messages_request(requests[-1]["messages"])
+    serialized = json.dumps(wire)
+    for index in range(2):
+        assert serialized.count(f"opaque-{index}") == 1
+    for key in executed:
+        assert serialized.count(f"result-{key}") == 1
+    assert [event.text for event in events if event.kind == "output_text_delta"] == [
+        "Done"
+    ]
+
+
+@pytest.mark.parametrize("backend", ["completion", "responses", "messages"])
+@pytest.mark.parametrize("configured", [False, True])
+def test_next_cli_process_uses_only_markdown_context(tmp_path, backend, configured):
+    path = tmp_path / "chat & follow up.md"
+    path.write_text(
+        f'```toml\n[llm]\nmodel="test/model"\n[textllm]\nbackend="{backend}"\n'
+        + (
+            "[[textllm.mcp]]\ncommand="
+            + json.dumps([sys.executable, str(MCP_FIXTURE)])
+            + "\n"
+            if configured
+            else ""
+        )
+        + "```\n\n--- User ---\n\nFirst question\n\n--- Reasoning ---\n\nLocal thought\n\n--- Assistant ---\n\nFirst answer\n\n--- User ---\n\n"
+    )
+    script = dedent("""\
+        import sys
+        import textllm
+        from textllm import conversation, backends
+
+        def events(**kwargs):
+            assert kwargs["messages"] == [
+                {"role": "user", "content": "First question"},
+                {"role": "assistant", "content": "First answer"},
+                {"role": "user", "content": "Follow up"},
+            ]
+            assert bool(kwargs["settings"].get("tools")) == (sys.argv[2] == "True")
+            yield backends.ModelEvent("output_text_delta", text="Next answer")
+            yield backends.ModelEvent("completed")
+
+        conversation.iter_model_events = events
+        textllm.cli([sys.argv[1], "--title", "off", "--prompt", "Follow up"])
+    """)
+    env = os.environ.copy()
+    env["PYTHON_DOTENV_DISABLED"] = "1"
+    env["TEXTLLM_TEST_MODE"] = "1"
+    proc = subprocess.run(
+        [sys.executable, "-c", script, str(path), str(configured)],
+        cwd=LOCAL_LAUNCHER.parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert path.read_text().endswith("Next answer\n\n--- User ---\n\n")
+    assert not list(tmp_path.glob("*.db*"))
+
+
+def test_copy_move_conversation_is_a_single_markdown_file(tmp_path):
+    source = tmp_path / "original & chat.md"
+    copied = tmp_path / "copy (1).md"
+    moved = tmp_path / "moved chat.md"
+    source.write_text("--- User ---\n\nQuestion")
+    assert textllm.copy_conversation(source, copied) == str(copied)
+    assert copied.read_bytes() == source.read_bytes()
+    with pytest.raises(FileExistsError):
+        textllm.copy_conversation(source, copied)
+    assert textllm.move_conversation(copied, moved) == str(moved)
+    assert not copied.exists()
+    assert moved.read_bytes() == source.read_bytes()
